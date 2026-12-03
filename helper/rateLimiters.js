@@ -107,7 +107,6 @@ export const preAuthLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 300,
   skip: skipIfDisabled,
-  keyGenerator: (req) => ipKeyGenerator(req.ip),
   message: {
     status: "error",
     message: "Too many requests. Please try again later.",
