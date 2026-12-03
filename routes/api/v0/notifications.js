@@ -12,6 +12,7 @@ import {
   notificationsVerifyLimiter,
   notificationsUnsubscribeLimiter,
   publicReadLimiter,
+  preAuthLimiter,
 } from "../../../helper/rateLimiters.js";
 import { renderTransactional } from "../../../mailer/render.js";
 import { createTranslator } from "../../../mailer/i18n.js";
@@ -113,40 +114,47 @@ router.get("/", publicReadLimiter, isAuthenticated, async (req, res) => {
   }
 });
 
-router.delete("/pending", isAuthenticated, notificationsWriteLimiter, async (req, res) => {
-  try {
-    const userId = String(req.userId);
-    const userDoc = await User.findById(userId).select("notification").lean();
-    if (!userDoc?.notification?.pendingEmail) {
-      return res.status(400).json({
+router.delete(
+  "/pending",
+  preAuthLimiter,
+  isAuthenticated,
+  notificationsWriteLimiter,
+  async (req, res) => {
+    try {
+      const userId = String(req.userId);
+      const userDoc = await User.findById(userId).select("notification").lean();
+      if (!userDoc?.notification?.pendingEmail) {
+        return res.status(400).json({
+          status: "error",
+          message: "No pending email address to cancel.",
+        });
+      }
+
+      await User.updateOne(
+        { _id: userId },
+        {
+          $unset: {
+            "notification.pendingEmail": "",
+            "notification.verificationIssuedAt": "",
+          },
+        },
+      );
+
+      const updatedUser = await User.findById(userId).select("notification").lean();
+      return res.status(200).json(getNotificationState(updatedUser));
+    } catch (error) {
+      console.error("DELETE /api/v0/notifications/pending error:", error);
+      return res.status(500).json({
         status: "error",
-        message: "No pending email address to cancel.",
+        message: "Failed to cancel pending email.",
       });
     }
-
-    await User.updateOne(
-      { _id: userId },
-      {
-        $unset: {
-          "notification.pendingEmail": "",
-          "notification.verificationIssuedAt": "",
-        },
-      },
-    );
-
-    const updatedUser = await User.findById(userId).select("notification").lean();
-    return res.status(200).json(getNotificationState(updatedUser));
-  } catch (error) {
-    console.error("DELETE /api/v0/notifications/pending error:", error);
-    return res.status(500).json({
-      status: "error",
-      message: "Failed to cancel pending email.",
-    });
-  }
-});
+  },
+);
 
 router.put(
   "/",
+  preAuthLimiter,
   isAuthenticated,
   notificationsWriteLimiter,
   notificationsVerifyDispatchLimiter,
@@ -278,55 +286,61 @@ router.put(
   },
 );
 
-router.post("/resend", isAuthenticated, notificationsResendLimiter, async (req, res) => {
-  try {
-    const userId = String(req.userId);
-    const userDoc = await User.findById(userId).select("notification").lean();
-    if (!userDoc?.notification?.pendingEmail) {
-      return res.status(400).json({
+router.post(
+  "/resend",
+  preAuthLimiter,
+  isAuthenticated,
+  notificationsResendLimiter,
+  async (req, res) => {
+    try {
+      const userId = String(req.userId);
+      const userDoc = await User.findById(userId).select("notification").lean();
+      if (!userDoc?.notification?.pendingEmail) {
+        return res.status(400).json({
+          status: "error",
+          message: "No pending email address to verify.",
+        });
+      }
+
+      const pendingEmail = userDoc.notification.pendingEmail;
+      const verificationIssuedAt = new Date();
+      await User.updateOne(
+        { _id: userId },
+        {
+          $set: {
+            "notification.verificationIssuedAt": verificationIssuedAt,
+          },
+        },
+      );
+
+      const token = buildVerifyToken({
+        userId,
+        email: pendingEmail,
+        jti: verificationIssuedAt.getTime(),
+      });
+      const verifyUrl = buildVerifyUrl(token);
+
+      let emailSendFailed = false;
+      try {
+        await sendVerificationEmail({ toEmail: pendingEmail, verifyUrl });
+      } catch (error) {
+        emailSendFailed = true;
+        console.error("Failed to resend notification verification email:", error);
+      }
+
+      return res.status(200).json({
+        status: "success",
+        emailSendFailed,
+      });
+    } catch (error) {
+      console.error("POST /api/v0/notifications/resend error:", error);
+      return res.status(500).json({
         status: "error",
-        message: "No pending email address to verify.",
+        message: "Failed to resend verification email",
       });
     }
-
-    const pendingEmail = userDoc.notification.pendingEmail;
-    const verificationIssuedAt = new Date();
-    await User.updateOne(
-      { _id: userId },
-      {
-        $set: {
-          "notification.verificationIssuedAt": verificationIssuedAt,
-        },
-      },
-    );
-
-    const token = buildVerifyToken({
-      userId,
-      email: pendingEmail,
-      jti: verificationIssuedAt.getTime(),
-    });
-    const verifyUrl = buildVerifyUrl(token);
-
-    let emailSendFailed = false;
-    try {
-      await sendVerificationEmail({ toEmail: pendingEmail, verifyUrl });
-    } catch (error) {
-      emailSendFailed = true;
-      console.error("Failed to resend notification verification email:", error);
-    }
-
-    return res.status(200).json({
-      status: "success",
-      emailSendFailed,
-    });
-  } catch (error) {
-    console.error("POST /api/v0/notifications/resend error:", error);
-    return res.status(500).json({
-      status: "error",
-      message: "Failed to resend verification email",
-    });
-  }
-});
+  },
+);
 
 router.post("/verify", notificationsVerifyLimiter, async (req, res) => {
   try {
