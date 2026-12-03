@@ -1,5 +1,17 @@
 # proposal-module-server
 
+## 1.8.0
+
+### Minor Changes
+
+- 19b0baf: Sign-in and proposal settings move from frontend build variables to server settings that the server enforces. New server settings: `WALLETSIGNER_USER_TYPES` (default `stake,drep`), `WALLETSIGNER_USER_DEFAULT` (default `drep`), `WALLETSIGNER_MULTISIG` (default `false`), `PROPOSAL_SIGNER_TYPES` (default `stake`) and `MAINTENANCE_MESSAGE` (unset shows no banner). An invalid value stops startup with a message naming it. Sign-in refuses a type that is not allowed, and refuses the multisig path when it is off. A multisig cosigner may sign with a payment, stake or DRep key whatever `WALLETSIGNER_USER_TYPES` lists, and any other cosigner key type is refused. Creating, updating, deleting and withdrawing one's own proposals refuse a sign-in type outside `PROPOSAL_SIGNER_TYPES`. Those actions also always refuse a multisig session, because a multisig sign-in proves only that the signing key is named in the script, not that its threshold is met. `GET /health` returns the settings and the frontend reads them there at runtime. The frontend build variables `VITE_WALLETSIGNER_USER_TYPES`, `VITE_WALLETSIGNER_USER_DEFAULT`, `VITE_WALLETSIGNER_MULTISIG` and `VITE_MAINTENANCE_MODE` are no longer read and can be removed from the build; the build no longer requires `VITE_WALLETSIGNER_USER_TYPES`. Operators who relied on those variables must set the server settings, and the default sign-in type is now `drep`.
+
+### Patch Changes
+
+- 80d538b: Finish the frontend's move to SvelteKit 3. The engines guard now requires a Node floor of 22.17.0 in both manifests, `vite-plugin-compression` is removed (SvelteKit 3 builds no longer produce the files it wrote), and `invalidateAll`, the `goto` option `replaceState` and the object form of `error(...)` use their SvelteKit 3 replacements `refreshAll`, `replace` and a message plus properties. The `$stores` alias moves to a `#stores` subpath import, and the shadcn-svelte aliases in `components.json` point at `#lib`.
+- 5a26e37: Move `__frontend` to `@sveltejs/kit` 3.2.0 and `@sveltejs/adapter-static` 4.0.1, with `typescript` 6.0.3 and `svelte-check` 4.7.8. This clears GHSA-27mw-82g8-phjj and GHSA-pfhg-q3qv-9q6r (`@sveltejs/kit` before 3.0.0), GHSA-6cf5-gc4q-fm3x and GHSA-3r8g-jcqq-3p5j (`@sveltejs/kit` through 3.1.0), GHSA-mw6w-2fmv-pvw3 and GHSA-rqp5-r3wg-vg35 (`@sveltejs/kit` before 2.70.4, and 3.x before 3.1.1), and GHSA-jf9x-2fg2-hx4w (`@sveltejs/adapter-static` before 3.0.11, and 4.x before 4.0.1). SvelteKit configuration now lives in `vite.config.js`, `$lib` imports became `#lib`, and `WalletConnect.svelte` reads `$app/state`. The unused `sveltekit-superforms` and `formsnap` dependencies and the `cookie` override are removed, and the `__frontend` Node floor is now `>=22.17`.
+- 27311fc: Lint the server and the frontend with ESLint 10. `eslint` moves to `^10.16.0` and `@eslint/js` to `^10.0.1` in the root and in `__frontend`. The new `no-useless-assignment` rule reported two initial values that every path overwrote, in `createReadinessHandler` and in the Google send smoke script, and both are now declared without one. Behavior is unchanged. The root `brace-expansion` override is removed, because the `minimatch` 11 that ESLint 10 uses requires `brace-expansion` `^5.0.12`, and the override held it on 2.x, which crashed ESLint on a brace glob.
+
 ## 1.7.0
 
 ### Minor Changes
