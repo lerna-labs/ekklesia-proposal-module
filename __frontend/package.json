@@ -15,7 +15,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepare": "svelte-kit sync || echo ''"
+    "prepare": "svelte-kit sync || echo ''",
+    "postbuild": "node scripts/site-url-meta.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
