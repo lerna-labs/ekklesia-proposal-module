@@ -77,11 +77,13 @@ liked a comment.
 
 Outside the `/api/v0/` prefix.
 
-| Method | Path             | Access | Description                            |
-| ------ | ---------------- | ------ | -------------------------------------- |
-| `GET`  | `/health`        | Public | Service status and version information |
-| `GET`  | `/health/health` | Public | Liveness check for load balancers      |
-| `GET`  | `/health/db`     | Public | Database connection status             |
+| Method | Path           | Access | Description                                        |
+| ------ | -------------- | ------ | -------------------------------------------------- |
+| `GET`  | `/health`      | Public | Readiness: 200 `ready`, 503 `unavailable`          |
+| `GET`  | `/health/live` | Public | Liveness: 200 while the process is up              |
+| `GET`  | `/version`     | Public | Build identity: name, version, git sha, build time |
+
+Any other path under `/health` answers 404.
 
 ### Session
 
@@ -169,20 +171,21 @@ social and chat clients unrolling a link, not for API clients.
 
 ## Rate limits
 
-Limits are applied per IP address. Exceeding one returns `429`.
+Exceeding a limit returns `429`. Public and session endpoints are limited per IP
+address; authenticated write endpoints are limited per signed-in identity.
 
-| Endpoints                                         | Limit                     |
-| ------------------------------------------------- | ------------------------- |
-| `GET` on votes, proposals and comments            | 200 per minute            |
-| `POST /session`                                   | 5 per minute              |
-| `PUT /session`                                    | 10 per minute             |
-| `GET /session`                                    | 60 per minute             |
-| `DELETE /session`                                 | 20 per minute             |
-| Authenticated proposal writes, likes, withdrawals | 10 per minute             |
-| Comment writes                                    | 5 per minute, 20 per hour |
-| Notification settings writes                      | 10 per minute             |
-| Confirmation resend                               | 3 per hour                |
-| Address confirmation and unsubscribe              | 20 per minute             |
+| Endpoints                                                                          | Limit                                  |
+| ---------------------------------------------------------------------------------- | -------------------------------------- |
+| `GET` on votes, proposals, comments, notifications, countries, regions, share page | 200 per minute per IP                  |
+| `POST /session`                                                                    | 5 per minute per IP                    |
+| `PUT /session`                                                                     | 10 per minute per IP                   |
+| `GET /session`                                                                     | 60 per minute per IP                   |
+| `DELETE /session`                                                                  | 20 per minute per IP                   |
+| Authenticated proposal writes, likes, withdrawals                                  | 10 per minute per signed-in identity   |
+| Comment writes                                                                     | 5 per minute, 20 per hour per identity |
+| Notification settings writes                                                       | 10 per minute, 5 per hour per identity |
+| Confirmation resend                                                                | 3 per hour per identity                |
+| Address confirmation and unsubscribe                                               | 20 per minute per IP                   |
 
 ## Stability
 

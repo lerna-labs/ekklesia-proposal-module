@@ -48,8 +48,11 @@ Beyond dates, a cycle defines how its proposals behave:
 - **Voting and results URLs.** Optional links out to the voting platform and to
   a published results page.
 
-Scripts that a cycle runs server-side, such as its validation and field
-exclusion rules, are not included in API responses.
+List responses (`GET /api/v0/votes`) omit the cycle's server-side scripts
+(`validationScript`, `excludeScript`, `listProjectionScript`) and its `admins`
+list. A single-cycle response (`GET /api/v0/votes/{identifier}`) omits only
+`validationScript` and still returns `excludeScript`, `listProjectionScript` and
+`admins`.
 
 ## Reading a cycle
 

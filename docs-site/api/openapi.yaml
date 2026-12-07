@@ -56,31 +56,40 @@ paths:
   # ---------------------------------------------------------------------------
   /health:
     get:
-      operationId: getServiceStatus
+      operationId: getReadiness
       tags: [Status]
-      summary: Service status
+      summary: Readiness check
       description: >
-        Returns the operational status of the service, the release it is
-        running, and whether the database connection is healthy.
+        200 when the database answers and every route has loaded, 503
+        otherwise. The body carries the status, the network fields and the
+        public sign-in and proposal settings. Intended for load balancers and
+        orchestrators deciding whether to route traffic to this instance. Any
+        other path under `/health` answers 404.
       responses:
         "200":
-          description: Status report.
+          description: The instance is ready.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ServiceStatus"
+                $ref: "#/components/schemas/ReadinessStatus"
+        "503":
+          description: The instance is not ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessStatus"
 
-  /health/health:
+  /health/live:
     get:
       operationId: getLiveness
       tags: [Status]
       summary: Liveness check
       description: >
-        Always returns 200 while the process is accepting connections. Intended
-        for load balancers and uptime monitoring.
+        Always returns 200 while the process is up. It does not depend on the
+        database. Intended for uptime monitoring.
       responses:
         "200":
-          description: Service is accepting connections.
+          description: The process is alive.
           content:
             application/json:
               schema:
@@ -89,32 +98,31 @@ paths:
                 properties:
                   status:
                     type: string
-                    enum: [healthy]
-                    example: healthy
+                    enum: [alive]
+                    example: alive
 
-  /health/db:
+  /version:
     get:
-      operationId: getDatabaseStatus
+      operationId: getVersion
       tags: [Status]
-      summary: Database connection status
+      summary: Build identity
       description: >
-        Reports whether the database connection is currently established. The
-        service reconnects automatically, so a disconnected status is not
-        necessarily terminal.
+        Returns the name, version, git commit and build time of the running
+        build. Mounted outside `/api` so it does not depend on the database.
+        Responses carry `Cache-Control: public, max-age=60`.
       responses:
         "200":
-          description: Database connection status.
+          description: The running build's identity.
+          headers:
+            Cache-Control:
+              description: Caching policy for the response.
+              schema:
+                type: string
+                example: public, max-age=60
           content:
             application/json:
               schema:
-                type: object
-                required: [status, message]
-                properties:
-                  status:
-                    type: string
-                    enum: [connected, disconnected]
-                  message:
-                    type: string
+                $ref: "#/components/schemas/VersionInfo"
 
   # ---------------------------------------------------------------------------
   # Session
@@ -360,6 +368,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/v0/votes/{identifier}:
     get:
@@ -369,6 +383,10 @@ paths:
       description: >
         Returns one cycle. The identifier is either the 24-character cycle id
         or the cycle slug.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       parameters:
         - name: identifier
           in: path
@@ -386,6 +404,12 @@ paths:
                 $ref: "#/components/schemas/VoteCycle"
         "404":
           description: No cycle with that id or slug.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
           content:
             application/json:
               schema:
@@ -496,6 +520,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
     post:
       operationId: createProposal
@@ -512,7 +542,7 @@ paths:
         hash is required, and one hash can back only one submitted proposal.
 
 
-        **Rate limit:** 10 requests per minute per IP.
+        **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
       requestBody:
@@ -584,6 +614,10 @@ paths:
         Fields the cycle marks as non-public are stripped for everyone except
         the proposer and the cycle's admins, so signing in can widen the
         response.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       responses:
         "200":
           description: The proposal.
@@ -609,6 +643,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
     put:
       operationId: updateProposal
@@ -630,7 +670,7 @@ paths:
         Edits to a live proposal close when the cycle's review period ends.
 
 
-        **Rate limit:** 10 requests per minute per IP.
+        **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
       requestBody:
@@ -709,7 +749,7 @@ paths:
         rather than deleted.
 
 
-        **Rate limit:** 10 requests per minute per IP.
+        **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
       responses:
@@ -772,7 +812,7 @@ paths:
         address exists.
 
 
-        **Rate limit:** 10 requests per minute per IP.
+        **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
       requestBody:
@@ -905,6 +945,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
     post:
       operationId: createComment
@@ -921,7 +967,8 @@ paths:
         unless they are the author.
 
 
-        **Rate limit:** 5 requests per minute and 20 per hour per IP.
+        **Rate limit:** 5 requests per minute and 20 per hour per signed-in
+        identity.
       security:
         - cookieAuth: []
       requestBody:
@@ -976,7 +1023,12 @@ paths:
       description: >
         Returns one comment. Public callers see live comments only. The author
         sees their own comment in any status, along with its withdrawal
-        details, and so does a cycle admin.
+        details, and so does a cycle admin. Here `replyCount` counts direct
+        replies only; the list endpoints return the full nested count.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       parameters:
         - name: status
           in: query
@@ -1003,6 +1055,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
     put:
       operationId: updateComment
@@ -1013,7 +1071,8 @@ paths:
         minutes of posting; after that the comment is fixed.
 
 
-        **Rate limit:** 5 requests per minute and 20 per hour per IP.
+        **Rate limit:** 5 requests per minute and 20 per hour per signed-in
+        identity.
       security:
         - cookieAuth: []
       requestBody:
@@ -1073,6 +1132,10 @@ paths:
         Returns the direct replies to a live comment, oldest first. Each reply
         carries a count of everything nested beneath it, not only its direct
         children.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       parameters:
         - name: status
           in: query
@@ -1109,6 +1172,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/v0/comments/{commentId}/like:
     parameters:
@@ -1124,7 +1193,7 @@ paths:
         window is open.
 
 
-        **Rate limit:** 10 requests per minute per IP.
+        **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
       responses:
@@ -1180,7 +1249,7 @@ paths:
         details and stays visible to its author and to cycle admins.
 
 
-        **Rate limit:** 10 requests per minute per IP.
+        **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
       requestBody:
@@ -1241,6 +1310,10 @@ paths:
         Returns the notification settings for the signed-in identity: the
         confirmed address, any address awaiting confirmation, the digest
         schedule, when the address was confirmed, and the locale.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       security:
         - cookieAuth: []
       responses:
@@ -1252,6 +1325,12 @@ paths:
                 $ref: "#/components/schemas/NotificationSettings"
         "401":
           description: Missing or invalid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: Rate limit exceeded.
           content:
             application/json:
               schema:
@@ -1268,12 +1347,20 @@ paths:
         address.
 
 
+        The confirmation email is not always sent. If one was already sent to
+        that address within the recipient cooldown (24 hours by default), the
+        handler sends nothing and the response still reports
+        `emailSendFailed: false`. `POST /api/v0/notifications/resend` ignores
+        the cooldown.
+
+
         If the confirmation email cannot be sent, the settings are still saved
         and the response reports `emailSendFailed`.
 
 
-        **Rate limit:** 10 requests per minute per IP, plus an hourly ceiling
-        on confirmation emails.
+        **Rate limit:** 10 requests per minute and 5 per hour per signed-in
+        identity. The hourly limit applies to every PUT on this route, so a
+        schedule-only change also uses one of the 5 hourly requests.
       security:
         - cookieAuth: []
       requestBody:
@@ -1340,7 +1427,7 @@ paths:
         previously confirmed address in place.
 
 
-        **Rate limit:** 10 requests per minute per IP.
+        **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
       responses:
@@ -1376,10 +1463,11 @@ paths:
       summary: Resend a confirmation email
       description: >
         Issues a fresh confirmation link for the pending address and emails it.
-        Any link issued earlier stops working.
+        Any link issued earlier stops working. The resend ignores the recipient
+        cooldown that applies to `PUT /api/v0/notifications`.
 
 
-        **Rate limit:** 3 requests per hour per IP.
+        **Rate limit:** 3 requests per hour per signed-in identity.
       security:
         - cookieAuth: []
       responses:
@@ -1526,6 +1614,10 @@ paths:
       description: >
         Returns every country with its English name and ISO 3166-1 alpha-2
         code, sorted by name.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       responses:
         "200":
           description: Countries.
@@ -1539,13 +1631,24 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Country"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/v0/regions:
     get:
       operationId: listRegions
       tags: [Reference]
       summary: List regions
-      description: Returns every region, sorted by name.
+      description: >
+        Returns every region, sorted by name.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       responses:
         "200":
           description: Regions.
@@ -1559,6 +1662,12 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Region"
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   # ---------------------------------------------------------------------------
   # Share pages
@@ -1573,6 +1682,10 @@ paths:
         metadata for a publicly visible proposal, then redirects to the
         proposal on the frontend. Intended for social and chat clients
         unrolling a link, not for API clients. Drafts are not served.
+
+
+        **Rate limit:** 200 requests per minute per IP, shared with the other
+        public read endpoints.
       parameters:
         - name: voteSlug
           in: path
@@ -1605,6 +1718,12 @@ paths:
             text/html:
               schema:
                 type: string
+        "429":
+          description: Rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
 # -----------------------------------------------------------------------------
 # Components
@@ -1724,43 +1843,69 @@ components:
     # -------------------------------------------------------------------------
     # Status
     # -------------------------------------------------------------------------
-    ServiceStatus:
+    ReadinessStatus:
       type: object
-      required: [status, message, timestamp, server, database]
+      required: [status, network, networkId]
       description: >
-        Operational status. Instances may include further runtime fields beyond
-        those listed here.
+        Readiness report. The same shape answers 200 with `status: "ready"` and
+        503 with `status: "unavailable"`.
       properties:
         status:
           type: string
-          enum: [operational]
-        message:
+          enum: [ready, unavailable]
+        network:
           type: string
-        timestamp:
+          nullable: true
+          description: Network name from the deployment configuration, when set.
+        networkId:
+          type: integer
+          description: Network id from the deployment configuration.
+        walletSigner:
+          type: object
+          description: Public sign-in settings of this instance.
+          properties:
+            userTypes:
+              type: array
+              description: Sign-in types this instance accepts.
+              items:
+                type: string
+                enum: [drep, stake, pool]
+            userDefault:
+              type: string
+              description: The type the frontend preselects.
+              enum: [drep, stake, pool]
+            multisig:
+              type: boolean
+              description: Whether multi-signature sign-in is available.
+        proposalSignerTypes:
+          type: array
+          description: Sign-in types that may create and manage their own proposals.
+          items:
+            type: string
+            enum: [drep, stake, pool]
+        maintenanceMessage:
+          type: string
+          nullable: true
+          description: Banner text, when set.
+
+    VersionInfo:
+      type: object
+      required: [name, version, gitSha, buildTime]
+      properties:
+        name:
+          type: string
+          example: ekklesia-proposal-module
+        version:
+          type: string
+          description: Release of the module.
+          example: 1.6.3
+        gitSha:
+          type: string
+          description: Commit the running build was made from.
+        buildTime:
           type: string
           format: date-time
-        server:
-          type: object
-          properties:
-            version:
-              type: string
-              description: Release of the module.
-              example: 1.6.3
-            uptime:
-              type: string
-              example: 3d 4h 12m 8s
-        frontend:
-          type: object
-          description: Version information for the bundled frontend, when present.
-        database:
-          type: object
-          required: [status, message]
-          properties:
-            status:
-              type: string
-              enum: [connected, disconnected]
-            message:
-              type: string
+          description: When the running build was made.
 
     # -------------------------------------------------------------------------
     # Session
@@ -2075,6 +2220,33 @@ components:
           type: string
           format: date-time
 
+    CommentWithdrawalCategory:
+      type: string
+      description: >
+        Withdrawal category for comments. Differs from proposals: comments
+        accept `Duplicate`, proposals accept `Duplicate submission`.
+      enum:
+        - Inappropriate content
+        - Spam
+        - Policy violation
+        - Duplicate
+        - Other
+
+    CommentWithdrawalDetails:
+      type: object
+      properties:
+        category:
+          $ref: "#/components/schemas/CommentWithdrawalCategory"
+        userId:
+          type: string
+          description: Identity that withdrew it.
+        comment:
+          type: string
+          description: Written reason.
+        date:
+          type: string
+          format: date-time
+
     ProposalVersionRef:
       type: object
       required: [_id, createdAt]
@@ -2271,8 +2443,9 @@ components:
         replyCount:
           type: integer
           description: >
-            Everything nested beneath this comment that is visible to the
-            caller, not only its direct replies.
+            Replies visible to the caller. `GET /comments` and
+            `GET /comments/{id}/replies` count everything nested beneath the
+            comment; `GET /comments/{id}` counts direct replies only.
         likeCount:
           type: integer
         userLiked:
@@ -2282,7 +2455,7 @@ components:
           $ref: "#/components/schemas/CommentAuthor"
         withdrawalDetails:
           allOf:
-            - $ref: "#/components/schemas/WithdrawalDetails"
+            - $ref: "#/components/schemas/CommentWithdrawalDetails"
           description: >
             Present only for the comment's author and for admins of its cycle.
 
@@ -2307,7 +2480,7 @@ components:
           type: string
           enum: [live, withdrawnByAdmin]
         withdrawalDetails:
-          $ref: "#/components/schemas/WithdrawalDetails"
+          $ref: "#/components/schemas/CommentWithdrawalDetails"
         createdAt:
           type: string
           format: date-time
@@ -2342,7 +2515,7 @@ components:
       required: [category]
       properties:
         category:
-          $ref: "#/components/schemas/WithdrawalCategory"
+          $ref: "#/components/schemas/CommentWithdrawalCategory"
         comment:
           type: string
           description: Written reason, optional.
