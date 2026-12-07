@@ -80,6 +80,13 @@ function buildMeta(vote, proposal) {
     };
   }
 
+  if (vote?.form === "budget2027") {
+    return {
+      title: withPrefix("Budget Process 2027", proposalTitle),
+      description: String(proposal?.summary ?? "").trim(),
+    };
+  }
+
   return {
     title: proposalTitle,
     description: String(proposal?.summary ?? "").trim(),

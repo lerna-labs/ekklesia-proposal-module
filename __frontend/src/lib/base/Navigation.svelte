@@ -165,6 +165,15 @@
                   Budget 2026 Voting
                 </a>
               </li>
+              <li>
+                <a
+                  href="/votes/cardano-budget-2027"
+                  class="font-base ml-2 text-sm text-white underline-offset-4 hover:underline"
+                  onclick={closeMenu}
+                >
+                  Budget 2027 Proposals
+                </a>
+              </li>
             </ul>
           </section>
 

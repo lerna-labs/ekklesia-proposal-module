@@ -1,0 +1,89 @@
+@reference "../../css/layout.css";
+
+/* Match global h3 (layout.css) — accordion uses h2 for semantics but same visual scale as field group titles */
+form .section-title {
+  @apply text-foreground mx-auto max-w-4xl cursor-pointer text-2xl! leading-tight! font-medium!;
+}
+
+form .section-title:hover {
+  @apply no-underline;
+}
+
+/* Larger chevron for this form only (does not modify ui components) */
+form .section-title svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  color: black;
+}
+
+/*
+ * Suppress accordion open enter animation on first paint (avoids CLS when every section
+ * defaults open). Closing still uses animate-accordion-up. Does not modify ui components.
+ */
+form [data-slot="accordion-content"][data-state="open"] {
+  animation: none !important;
+}
+
+/* Non-accordion section title: typography is on inner h2 (global h2 would be text-3xl) */
+#legal-declarations .section-title h2 {
+  @apply text-foreground text-2xl! leading-tight! font-medium!;
+}
+
+/* Spacing only — typography comes from global h1–h6 in layout.css */
+form h2 {
+  @apply mb-2;
+}
+
+form h3 {
+  @apply mb-2;
+}
+
+/* Work package card title: inline in header row; no margin below */
+form h3.work-package-card-title {
+  @apply mb-0;
+}
+
+form h4 {
+  @apply mb-2;
+}
+
+form h5 {
+  @apply mb-2;
+}
+
+/* Numbered legal clauses stay body-sized (override global h3) */
+#legal-declarations h3 {
+  @apply text-foreground text-base font-medium;
+}
+
+form p {
+  @apply mb-4 text-sm;
+}
+
+form strong {
+  @apply font-medium;
+}
+
+form ul {
+  @apply mb-4 list-disc space-y-2 pl-6;
+  list-style-type: square;
+}
+
+form ul li {
+  @apply text-sm;
+}
+
+form ol {
+  @apply mb-4 list-decimal space-y-2 pl-6;
+}
+
+form ol li {
+  @apply text-sm;
+}
+
+form a.link {
+  color: var(--mbo-electric-blue);
+  border-bottom: 1px dashed var(--mbo-electric-blue);
+}

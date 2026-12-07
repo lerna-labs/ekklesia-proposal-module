@@ -2,17 +2,21 @@
 export async function load({ fetch }) {
   const policyNowMs = Date.now();
   const apiUrl = import.meta.env.VITE_API_URL || "/api/v0";
-  const slug = "cardano-budget-2026";
+  const slugs = ["cardano-budget-2026", "cardano-budget-2027"];
 
-  try {
-    const res = await fetch(`${apiUrl}/votes/?slug=${slug}`);
-    if (!res.ok) {
-      return { vote: null, policyNowMs };
-    }
-    const json = await res.json();
-    const vote = json.data?.[0] ?? null;
-    return { vote, policyNowMs };
-  } catch {
-    return { vote: null, policyNowMs };
-  }
+  const votes = await Promise.all(
+    slugs.map(async (slug) => {
+      try {
+        const res = await fetch(`${apiUrl}/votes/?slug=${slug}`);
+        if (!res.ok) {
+          return null;
+        }
+        const json = await res.json();
+        return json.data?.[0] ?? null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return { votes: votes.filter(Boolean), policyNowMs };
 }

@@ -41,10 +41,12 @@ Fill `ADMINS` in each setup script with Bech32 stake addresses before running. S
 node __scripts/seedCountries.js
 node __scripts/seedRegions.js
 node __scripts/setup-budget2026.js
+node __scripts/setup-budget2027.js
 node __scripts/setup-cc-vote2026.js
 ```
 
 - **Budget 2026** (`slug: cardano-budget-2026`): official 2026 UTC windows, `budget2026` validation scripts, 1000 ADA treasury donation in lovelace. On first run, pillars load from `__scripts/categories.csv`. Re-running updates dates and settings but keeps existing pillar ids.
+- **Budget 2027** (`slug: cardano-budget-2027`): placeholder 2027 UTC windows (mirrors the 2026 schedule), `budget2027` validation scripts, same pillars from `__scripts/categories.csv` for now.
 - **CC Vote 2026** (`slug: cc-vote-2026`): fixed UTC phase windows and `cc-vote2026` validation scripts.
 
 See [System Architecture](docs/system-architecture.md) for a full overview of

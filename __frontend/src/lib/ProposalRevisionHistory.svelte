@@ -7,6 +7,10 @@
     sectionMapping as budget2026SectionMapping,
     sectionOrder as budget2026SectionOrder,
   } from "#lib/forms/budget2026/revisionSectionMapping.js";
+  import {
+    sectionMapping as budget2027SectionMapping,
+    sectionOrder as budget2027SectionOrder,
+  } from "#lib/forms/budget2027/revisionSectionMapping.js";
   import { formatUtcInstant } from "#lib/formatUtc.js";
   import HistoryIcon from "@lucide/svelte/icons/history";
   import FileTextIcon from "@lucide/svelte/icons/file-text";
@@ -28,10 +32,12 @@
   );
 
   const revisionOptions = $derived(
-    vote?.form === "budget2026"
+    vote?.form === "budget2026" || vote?.form === "budget2027"
       ? {
-          sectionMapping: budget2026SectionMapping,
-          sectionOrder: budget2026SectionOrder,
+          sectionMapping:
+            vote?.form === "budget2027" ? budget2027SectionMapping : budget2026SectionMapping,
+          sectionOrder:
+            vote?.form === "budget2027" ? budget2027SectionOrder : budget2026SectionOrder,
         }
       : {},
   );
