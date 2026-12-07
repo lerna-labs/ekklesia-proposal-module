@@ -5,47 +5,13 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig } from "vite";
 import { versionDocument } from "./versionDocument.js";
 
-/**
- * Inject or omit shell OG/Twitter URL+image meta from VITE_SITE_URL (F-017).
- * Uses __SITE_URL__ placeholders so Vite's built-in %VITE_*% HTML replacement
- * cannot leave empty or relative URLs when the env var is unset.
- */
-function siteUrlMetaPlugin(mode) {
-  const env = loadEnv(mode, process.cwd(), "");
-  const siteUrl = String(env.VITE_SITE_URL ?? "")
-    .trim()
-    .replace(/\/+$/, "");
-
-  return {
-    name: "inject-site-url-meta",
-    transformIndexHtml: {
-      order: "pre",
-      handler(html) {
-        if (siteUrl) {
-          return html
-            .replaceAll("__SITE_URL__/", `${siteUrl}/`)
-            .replaceAll("__SITE_URL__", siteUrl);
-        }
-
-        return html
-          .replace(
-            /\s*<meta\s+property="og:image"\s+content="__SITE_URL__\/images\/social\.png"\s*\/>/g,
-            "",
-          )
-          .replace(/\s*<meta\s+property="og:image:width"\s+content="1200"\s*\/>/g, "")
-          .replace(/\s*<meta\s+property="og:image:height"\s+content="630"\s*\/>/g, "")
-          .replace(/\s*<meta\s+property="og:url"\s+content="__SITE_URL__\/"\s*\/>/g, "")
-          .replace(
-            /\s*<meta\s+name="twitter:image"\s+content="__SITE_URL__\/images\/social\.png"\s*\/>/g,
-            "",
-          );
-      },
-    },
-  };
-}
+// Note: the __SITE_URL__ placeholders in src/app.html are substituted on the
+// emitted build output by scripts/site-url-meta.mjs (postbuild). SvelteKit
+// does not support Vite's transformIndexHtml for app.html, so a plugin hook
+// never reaches the prerendered shell (ekklesia-docs#101).
 
 // Get the directory where this config file is located
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -73,9 +39,8 @@ fs.writeFileSync(path.join(staticDir, "version.json"), JSON.stringify(versionDoc
 
 console.log(`Created version.json with version ${appVersion} and gitSha ${versionDoc.gitSha}`);
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(() => ({
   plugins: [
-    siteUrlMetaPlugin(mode),
     tailwindcss(),
     sveltekit({
       preprocess: vitePreprocess(),
