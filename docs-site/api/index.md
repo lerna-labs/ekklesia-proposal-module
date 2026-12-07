@@ -1,7 +1,7 @@
 ---
 layout: default
 title: API Overview
-description:
+description: >
   The public HTTP surface of the Proposal Module: endpoints, parameters and
   conventions.
 ---
