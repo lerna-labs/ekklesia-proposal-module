@@ -93,9 +93,16 @@ jobs:
           VITE_SERVER_STATUS: ${{ vars.VITE_SERVER_STATUS }}
           VITE_SITE_URL: ${{ vars.VITE_SITE_URL }}
           VITE_NETWORK_ID: ${{ vars.VITE_NETWORK_ID }}
+          # Stamped into the frontend's static version.json as gitSha (first 7 chars).
+          GIT_SHA: ${{ github.sha }}
         run: |
           npm ci
           npm run build
+
+      - name: Verify the frontend version document
+        # Preprod builds must publish exactly { version, gitSha, buildTime } with a
+        # 7-char sha, per docs/schemas/version-static.schema.json (ekklesia-backend).
+        run: node -e 'const v=JSON.parse(require("fs").readFileSync("public/version.json","utf8")); if (JSON.stringify(Object.keys(v)) !== JSON.stringify(["version","gitSha","buildTime"])) { console.error("unexpected keys:", Object.keys(v)); process.exit(1); } if (!/^[0-9a-f]{7}$/.test(v.gitSha)) { console.error("bad gitSha:", v.gitSha); process.exit(1); } if (Number.isNaN(Date.parse(v.buildTime))) { console.error("bad buildTime:", v.buildTime); process.exit(1); }'
 
       - name: Write build information
         # Records the version this build reports: the snapshot version, or
