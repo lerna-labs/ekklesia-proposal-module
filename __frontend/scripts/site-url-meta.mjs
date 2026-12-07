@@ -75,7 +75,9 @@ if (siteUrl) {
   ];
   for (const [attr, content] of expected) {
     if (!indexHtml.includes(`content="${content}"`) || !indexHtml.includes(attr)) {
-      failures.push(`index.html: expected ${attr} with content="${content}"`);
+      // Do not log the URL itself: it comes from the process environment and
+      // CodeQL flags clear-text logging of env-derived values.
+      failures.push(`index.html: expected ${attr} tag with the configured VITE_SITE_URL`);
     }
   }
 } else {
@@ -98,11 +100,12 @@ if (siteUrl) {
 }
 
 if (failures.length > 0) {
-  console.error(`site-url-meta: verification failed (VITE_SITE_URL=${siteUrl || "<unset>"}):`);
+  // Log only whether VITE_SITE_URL is set, never its value (CodeQL: env data).
+  console.error(`site-url-meta: verification failed (VITE_SITE_URL ${siteUrl ? "set" : "unset"}):`);
   for (const failure of failures) console.error(`  - ${failure}`);
   process.exit(1);
 }
 
 console.log(
-  `site-url-meta: OK (${rewritten} file(s) rewritten, VITE_SITE_URL=${siteUrl || "<unset>"})`,
+  `site-url-meta: OK (${rewritten} file(s) rewritten, VITE_SITE_URL ${siteUrl ? "set" : "unset"})`,
 );
