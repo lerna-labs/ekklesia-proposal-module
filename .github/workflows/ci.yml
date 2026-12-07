@@ -42,6 +42,10 @@ jobs:
       - run: npm audit --omit=dev --audit-level=critical
       - run: npm run check
       - run: npm run build
+      - name: Verify the frontend version document
+        # CI builds set no GIT_SHA, so the document must carry exactly
+        # { version, gitSha, buildTime } with a null gitSha (local-build rule).
+        run: node -e 'const v=JSON.parse(require("fs").readFileSync("../public/version.json","utf8")); if (JSON.stringify(Object.keys(v)) !== JSON.stringify(["version","gitSha","buildTime"])) { console.error("unexpected keys:", Object.keys(v)); process.exit(1); } if (v.gitSha !== null) { console.error("expected null gitSha, got:", v.gitSha); process.exit(1); } if (Number.isNaN(Date.parse(v.buildTime))) { console.error("bad buildTime:", v.buildTime); process.exit(1); }'
 
   docs-site:
     name: Documentation site checks

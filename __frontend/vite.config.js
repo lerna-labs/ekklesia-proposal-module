@@ -6,6 +6,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { defineConfig, loadEnv } from "vite";
+import { versionDocument } from "./versionDocument.js";
 
 /**
  * Inject or omit shell OG/Twitter URL+image meta from VITE_SITE_URL (F-017).
@@ -64,13 +65,13 @@ if (!fs.existsSync(staticDir)) {
   fs.mkdirSync(staticDir, { recursive: true });
 }
 
-// Write version.json to static directory
-fs.writeFileSync(
-  path.join(staticDir, "version.json"),
-  JSON.stringify({ version: appVersion, buildTime: new Date().toISOString() }, null, 2),
-);
+// Write version.json to the static directory: exactly { version, gitSha,
+// buildTime }. Release builds pass the build commit as GIT_SHA; local builds
+// carry a null gitSha.
+const versionDoc = versionDocument({ version: appVersion, gitSha: process.env.GIT_SHA });
+fs.writeFileSync(path.join(staticDir, "version.json"), JSON.stringify(versionDoc, null, 2));
 
-console.log(`Created version.json with version ${appVersion}`);
+console.log(`Created version.json with version ${appVersion} and gitSha ${versionDoc.gitSha}`);
 
 export default defineConfig(({ mode }) => ({
   plugins: [
