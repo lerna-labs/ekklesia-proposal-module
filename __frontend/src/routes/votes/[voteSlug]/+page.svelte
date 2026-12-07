@@ -160,7 +160,7 @@
   let allowStorageRestore = false;
   beforeNavigate((navigation) => {
     if (typeof window === "undefined" || !listStateKey) return;
-    const fromPath = navigation.from?.url.pathname ?? page.url.pathname;
+    const fromPath = navigation.from?.url?.pathname ?? page.url.pathname;
     const toPath = navigation.to?.url.pathname;
     const leavingVoteContext =
       isWithinVoteContext(fromPath) && (!toPath || !isWithinVoteContext(toPath));
@@ -176,7 +176,7 @@
       allowStorageRestore = false;
       return;
     }
-    const fromPath = navigation.from?.url.pathname;
+    const fromPath = navigation.from?.url?.pathname;
     const fromSameVoteProposal = Boolean(fromPath && isVoteProposalPath(fromPath));
     const fromWithinVoteContext = Boolean(fromPath && isWithinVoteContext(fromPath));
     allowStorageRestore = fromSameVoteProposal;
