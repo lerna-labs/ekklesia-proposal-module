@@ -74,8 +74,7 @@ the same pull request as any change to `routes/`.
 
 The documents below are internal references for working on the module itself.
 Update the relevant document below when a change affects an API contract,
-schema, auth flow, or route. `docs/audit/` holds audit records, not
-contributor onboarding material.
+schema, auth flow, or route.
 
 | Document                                               | Description                                                                              |
 |--------------------------------------------------------|------------------------------------------------------------------------------------------|
