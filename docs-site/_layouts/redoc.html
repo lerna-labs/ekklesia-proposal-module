@@ -55,7 +55,9 @@
 
   <div id="redoc-container"></div>
 
-  <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>
+  <!-- Pinned 2.x UMD bundle: cdn.redoc.ly "latest" is now an ES module (no
+       CORS headers, no Redoc global), which leaves this page empty. -->
+  <script src="https://unpkg.com/redoc@2.5.0/bundles/redoc.standalone.js"></script>
   <script>
     Redoc.init('{{ page.spec_url | relative_url }}', {
       scrollYOffset: 56,
