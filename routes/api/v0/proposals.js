@@ -16,7 +16,7 @@ import {
   parsePagination,
 } from "../../../helper/middleWare.js";
 import { refuseNonProposalSigner, isProposalSigner } from "../../../helper/signInSettings.js";
-import { authenticatedWriteLimiter } from "../../../helper/rateLimiters.js";
+import { authenticatedWriteLimiter, preAuthLimiter } from "../../../helper/rateLimiters.js";
 import { verifyToken } from "../../../helper/verifyToken.js";
 import { validateAddress } from "@lerna-labs/ekklesia-helpers/validation";
 import { loadValidationScript } from "../../../validation/loadValidationScript.js";
@@ -236,7 +236,7 @@ function getByPath(obj, path) {
  * @returns {Object} 404 - Vote not found
  * @returns {Object} 500 - Server error
  */
-router.post("/", isAuthenticated, authenticatedWriteLimiter, async (req, res) => {
+router.post("/", preAuthLimiter, isAuthenticated, authenticatedWriteLimiter, async (req, res) => {
   try {
     if (refuseNonProposalSigner(req, res)) return;
     const proposerId = req.userId;
@@ -442,6 +442,7 @@ const WITHDRAWAL_CATEGORIES = [
  */
 router.put(
   "/:proposalId/withdraw",
+  preAuthLimiter,
   isAuthenticated,
   authenticatedWriteLimiter,
   async (req, res) => {
@@ -590,56 +591,62 @@ router.put(
  * @returns {Object} 403 - Not the proposer, sign-in type not in PROPOSAL_SIGNER_TYPES, or proposal is not a draft
  * @returns {Object} 404 - Proposal not found
  */
-router.delete("/:proposalId", isAuthenticated, authenticatedWriteLimiter, async (req, res) => {
-  try {
-    if (refuseNonProposalSigner(req, res)) return;
-    const userId = String(req.userId ?? "").trim();
-    const { proposalId } = req.params;
+router.delete(
+  "/:proposalId",
+  preAuthLimiter,
+  isAuthenticated,
+  authenticatedWriteLimiter,
+  async (req, res) => {
+    try {
+      if (refuseNonProposalSigner(req, res)) return;
+      const userId = String(req.userId ?? "").trim();
+      const { proposalId } = req.params;
 
-    if (!mongoose.Types.ObjectId.isValid(proposalId) || proposalId.length !== 24) {
-      return res.status(400).json({
+      if (!mongoose.Types.ObjectId.isValid(proposalId) || proposalId.length !== 24) {
+        return res.status(400).json({
+          status: "error",
+          message: "Invalid proposalId. Must be a valid ObjectId.",
+        });
+      }
+
+      const proposal = await Proposal.findById(proposalId).lean();
+      if (!proposal) {
+        return res.status(404).json({
+          status: "error",
+          message: "Proposal not found",
+        });
+      }
+
+      if (proposal.status !== "draft") {
+        return res.status(403).json({
+          status: "error",
+          message: "Only draft proposals can be deleted.",
+        });
+      }
+
+      const proposerIdStr = proposal.proposerId ? String(proposal.proposerId).trim() : "";
+      if (proposerIdStr !== userId) {
+        return res.status(403).json({
+          status: "error",
+          message: "You can only delete your own proposals.",
+        });
+      }
+
+      await Proposal.findByIdAndDelete(proposalId);
+
+      return res.status(200).json({
+        status: "success",
+        message: "Proposal deleted",
+      });
+    } catch (error) {
+      console.error("Error deleting proposal:", error);
+      return res.status(500).json({
         status: "error",
-        message: "Invalid proposalId. Must be a valid ObjectId.",
+        message: "Internal server error",
       });
     }
-
-    const proposal = await Proposal.findById(proposalId).lean();
-    if (!proposal) {
-      return res.status(404).json({
-        status: "error",
-        message: "Proposal not found",
-      });
-    }
-
-    if (proposal.status !== "draft") {
-      return res.status(403).json({
-        status: "error",
-        message: "Only draft proposals can be deleted.",
-      });
-    }
-
-    const proposerIdStr = proposal.proposerId ? String(proposal.proposerId).trim() : "";
-    if (proposerIdStr !== userId) {
-      return res.status(403).json({
-        status: "error",
-        message: "You can only delete your own proposals.",
-      });
-    }
-
-    await Proposal.findByIdAndDelete(proposalId);
-
-    return res.status(200).json({
-      status: "success",
-      message: "Proposal deleted",
-    });
-  } catch (error) {
-    console.error("Error deleting proposal:", error);
-    return res.status(500).json({
-      status: "error",
-      message: "Internal server error",
-    });
-  }
-});
+  },
+);
 
 /**
  * @route PUT /api/v0/proposals/:proposalId
@@ -656,331 +663,343 @@ router.delete("/:proposalId", isAuthenticated, authenticatedWriteLimiter, async 
  * @returns {Object} 404 - Proposal not found
  * @returns {Object} 409 - Live proposal was modified concurrently (optimistic lock conflict); retry
  */
-router.put("/:proposalId", isAuthenticated, authenticatedWriteLimiter, async (req, res) => {
-  try {
-    if (refuseNonProposalSigner(req, res)) return;
-    const userId = String(req.userId ?? "").trim();
-    const { proposalId } = req.params;
+router.put(
+  "/:proposalId",
+  preAuthLimiter,
+  isAuthenticated,
+  authenticatedWriteLimiter,
+  async (req, res) => {
+    try {
+      if (refuseNonProposalSigner(req, res)) return;
+      const userId = String(req.userId ?? "").trim();
+      const { proposalId } = req.params;
 
-    if (!mongoose.Types.ObjectId.isValid(proposalId) || proposalId.length !== 24) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid proposalId. Must be a valid ObjectId.",
-      });
-    }
-
-    const proposal = await Proposal.findById(proposalId);
-    if (!proposal) {
-      return res.status(404).json({
-        status: "error",
-        message: "Proposal not found",
-      });
-    }
-
-    const voteDoc = proposal.voteId ? await Vote.findById(proposal.voteId).lean() : null;
-
-    let validation;
-    if (!voteDoc) {
-      return res.status(400).json({
-        status: "error",
-        message: "Proposal has no associated vote.",
-      });
-    }
-    const script = await loadValidationScript(voteDoc.validationScript);
-    if (!script) {
-      return res.status(503).json({
-        status: "error",
-        message: `Validation script "${voteDoc.validationScript}" could not be loaded.`,
-      });
-    }
-
-    let voteDepositOptionsForValidation = voteDoc.depositOptions ?? {};
-    const rawBodyVoteId = req.body?.voteId;
-    if (
-      rawBodyVoteId &&
-      mongoose.Types.ObjectId.isValid(rawBodyVoteId) &&
-      String(rawBodyVoteId).length === 24
-    ) {
-      const voteForBody = await Vote.findById(rawBodyVoteId).lean();
-      if (voteForBody) {
-        voteDepositOptionsForValidation = voteForBody.depositOptions ?? {};
+      if (!mongoose.Types.ObjectId.isValid(proposalId) || proposalId.length !== 24) {
+        return res.status(400).json({
+          status: "error",
+          message: "Invalid proposalId. Must be a valid ObjectId.",
+        });
       }
-    }
 
-    // Draft → live (and other live submits): enforce at most one live proposal per cold credential on this vote.
-    let coldCredentialHashDuplicate = false;
-    if (
-      req.body?.status === "live" &&
-      voteDoc.validationScript === "cc-vote2026/validationScript.js"
-    ) {
-      const voteIdForCcColdDup =
+      const proposal = await Proposal.findById(proposalId);
+      if (!proposal) {
+        return res.status(404).json({
+          status: "error",
+          message: "Proposal not found",
+        });
+      }
+
+      const voteDoc = proposal.voteId ? await Vote.findById(proposal.voteId).lean() : null;
+
+      let validation;
+      if (!voteDoc) {
+        return res.status(400).json({
+          status: "error",
+          message: "Proposal has no associated vote.",
+        });
+      }
+      const script = await loadValidationScript(voteDoc.validationScript);
+      if (!script) {
+        return res.status(503).json({
+          status: "error",
+          message: `Validation script "${voteDoc.validationScript}" could not be loaded.`,
+        });
+      }
+
+      let voteDepositOptionsForValidation = voteDoc.depositOptions ?? {};
+      const rawBodyVoteId = req.body?.voteId;
+      if (
         rawBodyVoteId &&
         mongoose.Types.ObjectId.isValid(rawBodyVoteId) &&
         String(rawBodyVoteId).length === 24
-          ? String(rawBodyVoteId)
-          : String(proposal.voteId);
-      const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
-      coldCredentialHashDuplicate = await isDuplicateCcColdCredentialHash(
-        req.body?.metaData?.coldCredentialHash,
-        voteIdForCcColdDup,
-        { excludeProposalIds },
-      );
-    }
-
-    validation = script.validate(req.body, {
-      existingProposal: {
-        status: proposal.status,
-        metaData: proposal.metaData ?? {},
-      },
-      voteDepositOptions: voteDepositOptionsForValidation,
-      coldCredentialHashDuplicate,
-    });
-
-    if (!validation.success) {
-      const errorTree = z.treeifyError(validation.error);
-      return res.status(400).json({
-        status: "error",
-        message: "Validation failed",
-        errors: errorTree,
-      });
-    }
-
-    const isProposer = proposal.proposerId && String(proposal.proposerId).trim() === userId;
-    if (!isProposer) {
-      return res.status(403).json({
-        status: "error",
-        message: "Only the proposer can update this proposal.",
-      });
-    }
-
-    // Archived proposals are read-only (no update and no withdraw)
-    if (proposal.status === "archived") {
-      return res.status(400).json({
-        status: "error",
-        message: "Archived proposals cannot be updated.",
-      });
-    }
-
-    const { voteId, title, summary, status, metaData } = validation.data;
-    const targetVoteDoc = await Vote.findById(voteId).lean();
-    if (!targetVoteDoc) {
-      return res.status(400).json({
-        status: "error",
-        message: "Vote not found",
-      });
-    }
-
-    const nowPut = new Date();
-    if (proposal.status === "draft") {
-      if (status === "draft") {
-        const draftMsg = getDraftOnlySubmissionBlockMessage(targetVoteDoc, nowPut);
-        if (draftMsg) {
-          return res.status(400).json({ status: "error", message: draftMsg });
-        }
-      } else if (status === "live") {
-        const liveMsg = getLiveSubmissionWindowBlockMessage(targetVoteDoc, nowPut);
-        if (liveMsg) {
-          return res.status(400).json({ status: "error", message: liveMsg });
+      ) {
+        const voteForBody = await Vote.findById(rawBodyVoteId).lean();
+        if (voteForBody) {
+          voteDepositOptionsForValidation = voteForBody.depositOptions ?? {};
         }
       }
-    }
 
-    const previousStatus = proposal.status;
-    /** @type {number|null} Expected live version for optimistic CAS (F-006). */
-    let expectedVersion = null;
-
-    // When proposal is already live: reject status change; enforce reviewEndDate lock
-    if (proposal.status === "live") {
-      if (status !== "live") {
-        return res.status(400).json({
-          status: "error",
-          message: "Proposal status cannot be changed once the proposal is live.",
-        });
-      }
-      const voteDoc = await Vote.findById(proposal.voteId).lean();
-      if (voteDoc?.reviewEndDate && new Date() > new Date(voteDoc.reviewEndDate)) {
-        return res.status(400).json({
-          status: "error",
-          message:
-            "Proposal cannot be updated after the vote review period has ended (reviewEndDate).",
-        });
-      }
-      expectedVersion = proposal.version ?? 1;
-    }
-
-    const rawMetaData = metaData;
-    const sanitizedMetaData = { ...rawMetaData };
-    if (typeof sanitizedMetaData.coldCredentialHash === "string") {
-      sanitizedMetaData.coldCredentialHash = normalizeCcColdCredentialHash(
-        sanitizedMetaData.coldCredentialHash,
-      );
-    }
-
-    if (proposal.status === "live") {
-      sanitizedMetaData.treasuryDonationTxHash =
-        proposal.metaData?.treasuryDonationTxHash ?? sanitizedMetaData.treasuryDonationTxHash;
-    } else if (status === "live" && requiresTreasuryDonationValidation(targetVoteDoc)) {
-      const txHash = metaData?.treasuryDonationTxHash;
-      if ((txHash ?? "").toString().trim() === "") {
-        return res.status(400).json({
-          status: "error",
-          message: "Validation failed",
-          errors: treasuryTxHashErrorTree(
-            "Treasury donation verification hash is required to submit",
-          ),
-        });
-      }
-      const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
-      const validationResult = await validateProposalTreasuryTxHash(
-        txHash,
-        // Requester identity is already resolved by isAuthenticated -> req.userId.
-        userId,
-        targetVoteDoc,
-        { excludeProposalIds },
-      );
-      if (!validationResult.ok) {
-        return sendTreasuryValidationFailure(res, validationResult);
-      }
-      sanitizedMetaData.treasuryDonationTxHash = validationResult.normalizedHash;
-    }
-
-    if (status === "live" && targetVoteDoc.validationScript === "cc-vote2026/validationScript.js") {
-      const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
-      const hasDuplicateColdCredential = await isDuplicateCcColdCredentialHash(
-        metaData?.coldCredentialHash,
-        voteId,
-        { excludeProposalIds },
-      );
-      if (hasDuplicateColdCredential) {
-        return res.status(400).json({
-          status: "error",
-          message: "Validation failed",
-          errors: coldCredentialHashErrorTree(
-            "This cold credential hash is already used by another proposal",
-          ),
-        });
-      }
-    }
-
-    // Live → live: archive snapshot then atomic CAS on version (F-006)
-    if (previousStatus === "live") {
-      const currentState = proposal.toObject ? proposal.toObject() : { ...proposal };
-      delete currentState._id;
-      delete currentState.createdAt;
-      delete currentState.updatedAt;
-      currentState.status = "archived";
-      currentState.versions = [];
-      currentState.currentProposalId = proposal._id;
-      const archivedDoc = new Proposal(currentState);
-      let archivePersisted = false;
-      try {
-        await archivedDoc.save();
-        archivePersisted = true;
-
-        const updated = await Proposal.findOneAndUpdate(
-          {
-            _id: proposal._id,
-            status: "live",
-            version: expectedVersion,
-          },
-          {
-            $set: {
-              voteId: new mongoose.Types.ObjectId(voteId),
-              title,
-              summary: summary ?? "",
-              status: "live",
-              metaData: sanitizedMetaData,
-              submittedAt: proposal.submittedAt || new Date(),
-            },
-            $inc: { version: 1 },
-            $push: {
-              versions: {
-                _id: archivedDoc._id,
-                createdAt: archivedDoc.createdAt,
-              },
-            },
-          },
-          { new: true },
+      // Draft → live (and other live submits): enforce at most one live proposal per cold credential on this vote.
+      let coldCredentialHashDuplicate = false;
+      if (
+        req.body?.status === "live" &&
+        voteDoc.validationScript === "cc-vote2026/validationScript.js"
+      ) {
+        const voteIdForCcColdDup =
+          rawBodyVoteId &&
+          mongoose.Types.ObjectId.isValid(rawBodyVoteId) &&
+          String(rawBodyVoteId).length === 24
+            ? String(rawBodyVoteId)
+            : String(proposal.voteId);
+        const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
+        coldCredentialHashDuplicate = await isDuplicateCcColdCredentialHash(
+          req.body?.metaData?.coldCredentialHash,
+          voteIdForCcColdDup,
+          { excludeProposalIds },
         );
+      }
 
-        if (!updated) {
-          await Proposal.deleteOne({ _id: archivedDoc._id });
-          return res.status(409).json({
-            status: "error",
-            message: "Proposal was modified concurrently. Please retry.",
-          });
-        }
+      validation = script.validate(req.body, {
+        existingProposal: {
+          status: proposal.status,
+          metaData: proposal.metaData ?? {},
+        },
+        voteDepositOptions: voteDepositOptionsForValidation,
+        coldCredentialHashDuplicate,
+      });
 
-        return res.status(200).json(updated.toObject ? updated.toObject() : updated);
-      } catch (error) {
-        if (archivePersisted) {
-          try {
-            await Proposal.deleteOne({ _id: archivedDoc._id });
-          } catch (cleanupError) {
-            console.error("Failed to delete orphan archive after live update error:", cleanupError);
+      if (!validation.success) {
+        const errorTree = z.treeifyError(validation.error);
+        return res.status(400).json({
+          status: "error",
+          message: "Validation failed",
+          errors: errorTree,
+        });
+      }
+
+      const isProposer = proposal.proposerId && String(proposal.proposerId).trim() === userId;
+      if (!isProposer) {
+        return res.status(403).json({
+          status: "error",
+          message: "Only the proposer can update this proposal.",
+        });
+      }
+
+      // Archived proposals are read-only (no update and no withdraw)
+      if (proposal.status === "archived") {
+        return res.status(400).json({
+          status: "error",
+          message: "Archived proposals cannot be updated.",
+        });
+      }
+
+      const { voteId, title, summary, status, metaData } = validation.data;
+      const targetVoteDoc = await Vote.findById(voteId).lean();
+      if (!targetVoteDoc) {
+        return res.status(400).json({
+          status: "error",
+          message: "Vote not found",
+        });
+      }
+
+      const nowPut = new Date();
+      if (proposal.status === "draft") {
+        if (status === "draft") {
+          const draftMsg = getDraftOnlySubmissionBlockMessage(targetVoteDoc, nowPut);
+          if (draftMsg) {
+            return res.status(400).json({ status: "error", message: draftMsg });
+          }
+        } else if (status === "live") {
+          const liveMsg = getLiveSubmissionWindowBlockMessage(targetVoteDoc, nowPut);
+          if (liveMsg) {
+            return res.status(400).json({ status: "error", message: liveMsg });
           }
         }
-        throw error;
       }
-    }
 
-    proposal.voteId = new mongoose.Types.ObjectId(voteId);
-    proposal.title = title;
-    proposal.summary = summary ?? "";
-    proposal.status = status;
-    proposal.metaData = sanitizedMetaData;
-    if (status === "live") {
-      proposal.submittedAt = proposal.submittedAt || new Date();
-      // Version is set only by the backend, never from request body. 1 on first submit.
-      if (previousStatus === "draft") {
-        proposal.version = 1;
+      const previousStatus = proposal.status;
+      /** @type {number|null} Expected live version for optimistic CAS (F-006). */
+      let expectedVersion = null;
+
+      // When proposal is already live: reject status change; enforce reviewEndDate lock
+      if (proposal.status === "live") {
+        if (status !== "live") {
+          return res.status(400).json({
+            status: "error",
+            message: "Proposal status cannot be changed once the proposal is live.",
+          });
+        }
+        const voteDoc = await Vote.findById(proposal.voteId).lean();
+        if (voteDoc?.reviewEndDate && new Date() > new Date(voteDoc.reviewEndDate)) {
+          return res.status(400).json({
+            status: "error",
+            message:
+              "Proposal cannot be updated after the vote review period has ended (reviewEndDate).",
+          });
+        }
+        expectedVersion = proposal.version ?? 1;
       }
-    }
-    await proposal.save();
 
-    if (previousStatus === "draft" && status === "live") {
-      try {
-        await sendSubmissionConfirmedNotification({
-          proposerId: userId,
-          vote: {
-            slug: targetVoteDoc.slug,
-            title: targetVoteDoc.title,
-          },
-          proposal: {
-            id: proposal._id,
-            title: proposal.title,
-          },
-          timestamp: proposal.submittedAt ?? new Date(),
+      const rawMetaData = metaData;
+      const sanitizedMetaData = { ...rawMetaData };
+      if (typeof sanitizedMetaData.coldCredentialHash === "string") {
+        sanitizedMetaData.coldCredentialHash = normalizeCcColdCredentialHash(
+          sanitizedMetaData.coldCredentialHash,
+        );
+      }
+
+      if (proposal.status === "live") {
+        sanitizedMetaData.treasuryDonationTxHash =
+          proposal.metaData?.treasuryDonationTxHash ?? sanitizedMetaData.treasuryDonationTxHash;
+      } else if (status === "live" && requiresTreasuryDonationValidation(targetVoteDoc)) {
+        const txHash = metaData?.treasuryDonationTxHash;
+        if ((txHash ?? "").toString().trim() === "") {
+          return res.status(400).json({
+            status: "error",
+            message: "Validation failed",
+            errors: treasuryTxHashErrorTree(
+              "Treasury donation verification hash is required to submit",
+            ),
+          });
+        }
+        const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
+        const validationResult = await validateProposalTreasuryTxHash(
+          txHash,
+          // Requester identity is already resolved by isAuthenticated -> req.userId.
+          userId,
+          targetVoteDoc,
+          { excludeProposalIds },
+        );
+        if (!validationResult.ok) {
+          return sendTreasuryValidationFailure(res, validationResult);
+        }
+        sanitizedMetaData.treasuryDonationTxHash = validationResult.normalizedHash;
+      }
+
+      if (
+        status === "live" &&
+        targetVoteDoc.validationScript === "cc-vote2026/validationScript.js"
+      ) {
+        const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
+        const hasDuplicateColdCredential = await isDuplicateCcColdCredentialHash(
+          metaData?.coldCredentialHash,
+          voteId,
+          { excludeProposalIds },
+        );
+        if (hasDuplicateColdCredential) {
+          return res.status(400).json({
+            status: "error",
+            message: "Validation failed",
+            errors: coldCredentialHashErrorTree(
+              "This cold credential hash is already used by another proposal",
+            ),
+          });
+        }
+      }
+
+      // Live → live: archive snapshot then atomic CAS on version (F-006)
+      if (previousStatus === "live") {
+        const currentState = proposal.toObject ? proposal.toObject() : { ...proposal };
+        delete currentState._id;
+        delete currentState.createdAt;
+        delete currentState.updatedAt;
+        currentState.status = "archived";
+        currentState.versions = [];
+        currentState.currentProposalId = proposal._id;
+        const archivedDoc = new Proposal(currentState);
+        let archivePersisted = false;
+        try {
+          await archivedDoc.save();
+          archivePersisted = true;
+
+          const updated = await Proposal.findOneAndUpdate(
+            {
+              _id: proposal._id,
+              status: "live",
+              version: expectedVersion,
+            },
+            {
+              $set: {
+                voteId: new mongoose.Types.ObjectId(voteId),
+                title,
+                summary: summary ?? "",
+                status: "live",
+                metaData: sanitizedMetaData,
+                submittedAt: proposal.submittedAt || new Date(),
+              },
+              $inc: { version: 1 },
+              $push: {
+                versions: {
+                  _id: archivedDoc._id,
+                  createdAt: archivedDoc.createdAt,
+                },
+              },
+            },
+            { new: true },
+          );
+
+          if (!updated) {
+            await Proposal.deleteOne({ _id: archivedDoc._id });
+            return res.status(409).json({
+              status: "error",
+              message: "Proposal was modified concurrently. Please retry.",
+            });
+          }
+
+          return res.status(200).json(updated.toObject ? updated.toObject() : updated);
+        } catch (error) {
+          if (archivePersisted) {
+            try {
+              await Proposal.deleteOne({ _id: archivedDoc._id });
+            } catch (cleanupError) {
+              console.error(
+                "Failed to delete orphan archive after live update error:",
+                cleanupError,
+              );
+            }
+          }
+          throw error;
+        }
+      }
+
+      proposal.voteId = new mongoose.Types.ObjectId(voteId);
+      proposal.title = title;
+      proposal.summary = summary ?? "";
+      proposal.status = status;
+      proposal.metaData = sanitizedMetaData;
+      if (status === "live") {
+        proposal.submittedAt = proposal.submittedAt || new Date();
+        // Version is set only by the backend, never from request body. 1 on first submit.
+        if (previousStatus === "draft") {
+          proposal.version = 1;
+        }
+      }
+      await proposal.save();
+
+      if (previousStatus === "draft" && status === "live") {
+        try {
+          await sendSubmissionConfirmedNotification({
+            proposerId: userId,
+            vote: {
+              slug: targetVoteDoc.slug,
+              title: targetVoteDoc.title,
+            },
+            proposal: {
+              id: proposal._id,
+              title: proposal.title,
+            },
+            timestamp: proposal.submittedAt ?? new Date(),
+          });
+        } catch (error) {
+          console.error("Failed to send submission confirmed notification:", error);
+        }
+      }
+
+      const updated = proposal.toObject ? proposal.toObject() : proposal;
+      return res.status(200).json(updated);
+    } catch (error) {
+      if (isTreasuryTxHashDuplicateKeyError(error)) {
+        return sendTreasuryTxHashAlreadyUsed(res);
+      }
+      if (error.name === "ValidationError" && error.errors) {
+        const fieldErrors = {};
+        for (const [path, err] of Object.entries(error.errors)) {
+          fieldErrors[path] = err.message;
+        }
+        return res.status(400).json({
+          status: "error",
+          message: "Validation failed",
+          errors: fieldErrors,
         });
-      } catch (error) {
-        console.error("Failed to send submission confirmed notification:", error);
       }
-    }
-
-    const updated = proposal.toObject ? proposal.toObject() : proposal;
-    return res.status(200).json(updated);
-  } catch (error) {
-    if (isTreasuryTxHashDuplicateKeyError(error)) {
-      return sendTreasuryTxHashAlreadyUsed(res);
-    }
-    if (error.name === "ValidationError" && error.errors) {
-      const fieldErrors = {};
-      for (const [path, err] of Object.entries(error.errors)) {
-        fieldErrors[path] = err.message;
-      }
-      return res.status(400).json({
+      console.error("Error updating proposal:", error);
+      return res.status(500).json({
         status: "error",
-        message: "Validation failed",
-        errors: fieldErrors,
+        message: "Internal server error",
       });
     }
-    console.error("Error updating proposal:", error);
-    return res.status(500).json({
-      status: "error",
-      message: "Internal server error",
-    });
-  }
-});
+  },
+);
 
 /**
  * @route GET /api/v0/proposals/:proposalId

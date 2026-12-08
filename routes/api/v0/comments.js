@@ -13,6 +13,7 @@ import {
 } from "../../../helper/middleWare.js";
 import {
   authenticatedWriteLimiter,
+  preAuthLimiter,
   commentWritePerHourLimiter,
   commentWritePerMinuteLimiter,
 } from "../../../helper/rateLimiters.js";
@@ -448,6 +449,7 @@ router.get(
  */
 router.post(
   "/",
+  preAuthLimiter,
   isAuthenticated,
   commentWritePerMinuteLimiter,
   commentWritePerHourLimiter,
@@ -690,177 +692,194 @@ router.get(
  * POST /comments/:commentId/like
  * API spec §5.7 — Toggle like. 201 when added, 200 when removed. Live comment only; before vote feedbackEndDate.
  */
-router.post("/:commentId/like", isAuthenticated, authenticatedWriteLimiter, async (req, res) => {
-  try {
-    const userId = req.userId.toString();
-    const { commentId } = req.params;
+router.post(
+  "/:commentId/like",
+  preAuthLimiter,
+  isAuthenticated,
+  authenticatedWriteLimiter,
+  async (req, res) => {
+    try {
+      const userId = req.userId.toString();
+      const { commentId } = req.params;
 
-    if (!mongoose.Types.ObjectId.isValid(commentId) || commentId.length !== 24) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid commentId parameter. Must be a valid ObjectId.",
-      });
-    }
+      if (!mongoose.Types.ObjectId.isValid(commentId) || commentId.length !== 24) {
+        return res.status(400).json({
+          status: "error",
+          message: "Invalid commentId parameter. Must be a valid ObjectId.",
+        });
+      }
 
-    const comment = await Comment.findById(commentId).select("status proposalId").lean();
-    if (!comment) {
-      return res.status(404).json({ status: "error", message: "Comment not found" });
-    }
-    if (comment.status !== "live") {
-      return res.status(400).json({ status: "error", message: "Only live comments can be liked." });
-    }
+      const comment = await Comment.findById(commentId).select("status proposalId").lean();
+      if (!comment) {
+        return res.status(404).json({ status: "error", message: "Comment not found" });
+      }
+      if (comment.status !== "live") {
+        return res
+          .status(400)
+          .json({ status: "error", message: "Only live comments can be liked." });
+      }
 
-    const proposal = comment.proposalId
-      ? await Proposal.findById(comment.proposalId).select("status voteId").lean()
-      : null;
-    if (!proposal || proposal.status !== "live") {
-      return res.status(400).json({ status: "error", message: "Only live comments can be liked." });
-    }
-    const vote = proposal.voteId
-      ? await Vote.findById(proposal.voteId).select("feedbackStartDate feedbackEndDate").lean()
-      : null;
-    const likePhase = vote ? getFeedbackWindowBlockPhase(vote, new Date()) : null;
-    if (likePhase === "before_start") {
-      return res.status(400).json({
-        status: "error",
-        message:
-          "Comments on this proposal cannot be liked before the vote feedback period starts (feedbackStartDate).",
-      });
-    }
-    if (likePhase === "after_end") {
-      return res.status(400).json({
-        status: "error",
-        message: "Comments on this proposal can no longer be liked (feedback period has ended).",
-      });
-    }
+      const proposal = comment.proposalId
+        ? await Proposal.findById(comment.proposalId).select("status voteId").lean()
+        : null;
+      if (!proposal || proposal.status !== "live") {
+        return res
+          .status(400)
+          .json({ status: "error", message: "Only live comments can be liked." });
+      }
+      const vote = proposal.voteId
+        ? await Vote.findById(proposal.voteId).select("feedbackStartDate feedbackEndDate").lean()
+        : null;
+      const likePhase = vote ? getFeedbackWindowBlockPhase(vote, new Date()) : null;
+      if (likePhase === "before_start") {
+        return res.status(400).json({
+          status: "error",
+          message:
+            "Comments on this proposal cannot be liked before the vote feedback period starts (feedbackStartDate).",
+        });
+      }
+      if (likePhase === "after_end") {
+        return res.status(400).json({
+          status: "error",
+          message: "Comments on this proposal can no longer be liked (feedback period has ended).",
+        });
+      }
 
-    const commentObjId = new mongoose.Types.ObjectId(commentId);
-    const existing = await CommentLike.findOne({ commentId: commentObjId, userId });
-    if (existing) {
-      await CommentLike.deleteOne({ _id: existing._id });
+      const commentObjId = new mongoose.Types.ObjectId(commentId);
+      const existing = await CommentLike.findOne({ commentId: commentObjId, userId });
+      if (existing) {
+        await CommentLike.deleteOne({ _id: existing._id });
+        const likeCount = await CommentLike.countDocuments({ commentId: commentObjId });
+        return res.status(200).json({
+          status: "success",
+          message: "Like removed.",
+          liked: false,
+          likeCount,
+        });
+      }
+      await CommentLike.create({ commentId: commentObjId, userId });
       const likeCount = await CommentLike.countDocuments({ commentId: commentObjId });
-      return res.status(200).json({
+      return res.status(201).json({
         status: "success",
-        message: "Like removed.",
-        liked: false,
+        message: "Comment liked.",
+        liked: true,
         likeCount,
       });
+    } catch (error) {
+      console.error("Error toggling comment like:", error);
+      return res.status(500).json({ status: "error", message: "Internal server error" });
     }
-    await CommentLike.create({ commentId: commentObjId, userId });
-    const likeCount = await CommentLike.countDocuments({ commentId: commentObjId });
-    return res.status(201).json({
-      status: "success",
-      message: "Comment liked.",
-      liked: true,
-      likeCount,
-    });
-  } catch (error) {
-    console.error("Error toggling comment like:", error);
-    return res.status(500).json({ status: "error", message: "Internal server error" });
-  }
-});
+  },
+);
 
 /**
  * PUT /comments/:commentId/withdraw
  * API spec §5.8 — Vote admin withdraws a live comment. Body: category (required), comment (optional). Until feedbackEndDate.
  */
-router.put("/:commentId/withdraw", isAuthenticated, authenticatedWriteLimiter, async (req, res) => {
-  try {
-    const userId = req.userId.toString();
-    const { commentId } = req.params;
-    const { category, comment: commentReason } = req.body ?? {};
+router.put(
+  "/:commentId/withdraw",
+  preAuthLimiter,
+  isAuthenticated,
+  authenticatedWriteLimiter,
+  async (req, res) => {
+    try {
+      const userId = req.userId.toString();
+      const { commentId } = req.params;
+      const { category, comment: commentReason } = req.body ?? {};
 
-    const WITHDRAWAL_CATEGORIES = [
-      "Inappropriate content",
-      "Spam",
-      "Policy violation",
-      "Duplicate",
-      "Other",
-    ];
-    if (!category || !WITHDRAWAL_CATEGORIES.includes(category)) {
-      return res.status(400).json({
-        status: "error",
-        message:
-          "category is required and must be one of: Inappropriate content, Spam, Policy violation, Duplicate, Other.",
-      });
-    }
+      const WITHDRAWAL_CATEGORIES = [
+        "Inappropriate content",
+        "Spam",
+        "Policy violation",
+        "Duplicate",
+        "Other",
+      ];
+      if (!category || !WITHDRAWAL_CATEGORIES.includes(category)) {
+        return res.status(400).json({
+          status: "error",
+          message:
+            "category is required and must be one of: Inappropriate content, Spam, Policy violation, Duplicate, Other.",
+        });
+      }
 
-    if (!mongoose.Types.ObjectId.isValid(commentId) || commentId.length !== 24) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid commentId parameter. Must be a valid ObjectId.",
-      });
-    }
+      if (!mongoose.Types.ObjectId.isValid(commentId) || commentId.length !== 24) {
+        return res.status(400).json({
+          status: "error",
+          message: "Invalid commentId parameter. Must be a valid ObjectId.",
+        });
+      }
 
-    const comment = await Comment.findById(commentId).lean();
-    if (!comment) {
-      return res.status(404).json({ status: "error", message: "Comment not found" });
-    }
-    if (comment.status !== "live") {
-      return res.status(400).json({
-        status: "error",
-        message: "Only live comments can be withdrawn by an admin.",
-      });
-    }
+      const comment = await Comment.findById(commentId).lean();
+      if (!comment) {
+        return res.status(404).json({ status: "error", message: "Comment not found" });
+      }
+      if (comment.status !== "live") {
+        return res.status(400).json({
+          status: "error",
+          message: "Only live comments can be withdrawn by an admin.",
+        });
+      }
 
-    const proposal = comment.proposalId
-      ? await Proposal.findById(comment.proposalId).select("voteId").lean()
-      : null;
-    const vote = proposal?.voteId
-      ? await Vote.findById(proposal.voteId)
-          .select("admins feedbackStartDate feedbackEndDate")
-          .lean()
-      : null;
-    if (!vote || !Array.isArray(vote.admins) || !vote.admins.includes(userId)) {
-      return res
-        .status(403)
-        .json({ status: "error", message: "You do not have permission to withdraw this comment." });
-    }
-    const withdrawPhase = getFeedbackWindowBlockPhase(vote, new Date());
-    if (withdrawPhase === "before_start") {
-      return res.status(400).json({
-        status: "error",
-        message:
-          "Comments cannot be withdrawn by an admin before the vote feedback period starts (feedbackStartDate).",
-      });
-    }
-    if (withdrawPhase === "after_end") {
-      return res.status(400).json({
-        status: "error",
-        message:
-          "Comments cannot be withdrawn by an admin after the vote feedback period has ended (feedbackEndDate).",
-      });
-    }
+      const proposal = comment.proposalId
+        ? await Proposal.findById(comment.proposalId).select("voteId").lean()
+        : null;
+      const vote = proposal?.voteId
+        ? await Vote.findById(proposal.voteId)
+            .select("admins feedbackStartDate feedbackEndDate")
+            .lean()
+        : null;
+      if (!vote || !Array.isArray(vote.admins) || !vote.admins.includes(userId)) {
+        return res.status(403).json({
+          status: "error",
+          message: "You do not have permission to withdraw this comment.",
+        });
+      }
+      const withdrawPhase = getFeedbackWindowBlockPhase(vote, new Date());
+      if (withdrawPhase === "before_start") {
+        return res.status(400).json({
+          status: "error",
+          message:
+            "Comments cannot be withdrawn by an admin before the vote feedback period starts (feedbackStartDate).",
+        });
+      }
+      if (withdrawPhase === "after_end") {
+        return res.status(400).json({
+          status: "error",
+          message:
+            "Comments cannot be withdrawn by an admin after the vote feedback period has ended (feedbackEndDate).",
+        });
+      }
 
-    const updated = await Comment.findByIdAndUpdate(
-      commentId,
-      {
-        status: "withdrawnByAdmin",
-        withdrawalDetails: {
-          category,
-          userId,
-          comment: commentReason != null ? String(commentReason) : undefined,
-          date: new Date(),
+      const updated = await Comment.findByIdAndUpdate(
+        commentId,
+        {
+          status: "withdrawnByAdmin",
+          withdrawalDetails: {
+            category,
+            userId,
+            comment: commentReason != null ? String(commentReason) : undefined,
+            date: new Date(),
+          },
         },
-      },
-      { returnDocument: "after" },
-    ).lean();
+        { returnDocument: "after" },
+      ).lean();
 
-    return res.status(200).json({
-      _id: updated._id,
-      proposalId: updated.proposalId,
-      userId: updated.userId,
-      content: updated.content,
-      status: updated.status,
-      withdrawalDetails: updated.withdrawalDetails,
-      createdAt: updated.createdAt,
-      updatedAt: updated.updatedAt,
-    });
-  } catch (error) {
-    console.error("Error withdrawing comment:", error);
-    return res.status(500).json({ status: "error", message: "Internal server error" });
-  }
-});
+      return res.status(200).json({
+        _id: updated._id,
+        proposalId: updated.proposalId,
+        userId: updated.userId,
+        content: updated.content,
+        status: updated.status,
+        withdrawalDetails: updated.withdrawalDetails,
+        createdAt: updated.createdAt,
+        updatedAt: updated.updatedAt,
+      });
+    } catch (error) {
+      console.error("Error withdrawing comment:", error);
+      return res.status(500).json({ status: "error", message: "Internal server error" });
+    }
+  },
+);
 
 /**
  * GET /comments/:commentId
@@ -937,6 +956,7 @@ router.get("/:commentId", async (req, res) => {
  */
 router.put(
   "/:commentId",
+  preAuthLimiter,
   isAuthenticated,
   commentWritePerMinuteLimiter,
   commentWritePerHourLimiter,

@@ -7,6 +7,7 @@ let pollId = null;
 
 export const versionInfo = writable({
   version: null,
+  gitSha: null,
   buildTime: null,
   loading: true,
   error: null,
@@ -34,6 +35,7 @@ export async function fetchVersionInfo() {
     versionInfo.update((current) => ({
       ...current,
       version: currentVersion || current.version,
+      gitSha: data.gitSha ?? null,
       buildTime: data.buildTime,
       loading: false,
       error: null,

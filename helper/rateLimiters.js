@@ -100,6 +100,22 @@ export const deleteSessionLimiter = rateLimit({
 });
 
 /**
+ * Rate limiter that runs before isAuthenticated on authenticated write routes, bounding token verification.
+ * 300 requests per minute per IP, above the per-user write limits that run after it.
+ */
+export const preAuthLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 300,
+  skip: skipIfDisabled,
+  message: {
+    status: "error",
+    message: "Too many requests. Please try again later.",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/**
  * Rate limiter for authenticated write endpoints (proposals and comments).
  * 10 requests per minute per authenticated user. Must run after isAuthenticated so req.userId is set.
  */
