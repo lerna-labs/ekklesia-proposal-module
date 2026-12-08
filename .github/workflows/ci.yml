@@ -42,6 +42,30 @@ jobs:
       - run: npm audit --omit=dev --audit-level=critical
       - run: npm run check
       - run: npm run build
+      - name: Verify the frontend version document
+        # CI builds set no GIT_SHA, so the document must carry exactly
+        # { version, gitSha, buildTime } with a null gitSha (local-build rule).
+        run: node -e 'const v=JSON.parse(require("fs").readFileSync("../public/version.json","utf8")); if (JSON.stringify(Object.keys(v)) !== JSON.stringify(["version","gitSha","buildTime"])) { console.error("unexpected keys:", Object.keys(v)); process.exit(1); } if (v.gitSha !== null) { console.error("expected null gitSha, got:", v.gitSha); process.exit(1); } if (Number.isNaN(Date.parse(v.buildTime))) { console.error("bad buildTime:", v.buildTime); process.exit(1); }'
+
+  docs-site:
+    name: Documentation site checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs-site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci
+      - run: npm run fmt:check
+      - run: npm run lint:specs
+      - run: npm audit --omit=dev --audit-level=critical
+      - name: Build the Postman collection
+        run: npm run postman
 
   changelog:
     # Require a changeset on feature PRs into development. The Release Manager's

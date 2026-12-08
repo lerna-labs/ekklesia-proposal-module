@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Copy of docs/schemas/version-static.schema.json in the ekklesia-backend repository, which is the canonical version of this schema. It describes the static version.json that the bundled frontend publishes (version, gitSha and buildTime, no additional properties).",
+  "title": "Static version document",
+  "type": "object",
+  "required": ["version", "gitSha", "buildTime"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "minLength": 1 },
+    "gitSha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{7}$" },
+    "buildTime": { "type": "string", "format": "date-time" }
+  }
+}
