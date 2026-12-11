@@ -20,7 +20,7 @@ async function withServer(run) {
   const app = express();
   app.use(contentSecurityPolicyReportOnly);
   app.use(express.static(dir));
-  app.get("/votes/example", (req, res) => res.sendFile(join(dir, "index.html")));
+  app.get("/votes/example", (req, res) => res.type("html").send("<!doctype html><title>x</title>"));
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   try {
