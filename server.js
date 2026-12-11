@@ -13,6 +13,7 @@ import {
 } from "./helper/dbManager.js";
 import cookieParser from "cookie-parser";
 import compression from "compression";
+import { contentSecurityPolicyReportOnly } from "./helper/contentSecurityPolicy.js";
 import { publicReadLimiter } from "./helper/rateLimiters.js";
 import { setRoutesLoaded } from "./helper/healthTiers.js";
 import { getSignInSettings } from "./helper/signInSettings.js";
@@ -47,6 +48,7 @@ const app = express();
 app.set("trust proxy", 1);
 
 app.use(compression());
+app.use(contentSecurityPolicyReportOnly);
 
 const PORT = process.env.SERVER_PORT || 3000;
 
