@@ -1,5 +1,9 @@
 import mongoose from "mongoose";
+import { DEFAULT_LATE_GO_LIVE_MINUTES, MAX_LATE_GO_LIVE_MINUTES } from "../helper/voteWindows.js";
 const { Schema } = mongoose;
+
+/** Longest line of a transaction message in bytes of UTF-8 (CIP-0020 §Specification). */
+const MESSAGE_LINE_MAX_BYTES = 64;
 
 const sortOptionSchema = new Schema(
   {
@@ -142,6 +146,47 @@ const voteSchema = new Schema(
       depositAmount: {
         type: Number, // min deposit amount in lovelace or zero for no deposit needed
         required: true,
+      },
+      /** Offers the wallet deposit for this vote when the instance allows it and a co-signing key is loaded. */
+      walletPathEnabled: {
+        type: Boolean,
+        default: false,
+      },
+      /**
+       * Minutes after `submissionEndDate` in which a stored draft can still go live when the vote
+       * requires a deposit. 0 for none.
+       */
+      lateGoLiveMinutes: {
+        type: Number,
+        cast: false,
+        default: DEFAULT_LATE_GO_LIVE_MINUTES,
+        validate: {
+          validator: (minutes) =>
+            Number.isInteger(minutes) && minutes >= 0 && minutes <= MAX_LATE_GO_LIVE_MINUTES,
+          message: `Late go-live minutes must be a whole number from 0 to ${MAX_LATE_GO_LIVE_MINUTES}`,
+        },
+      },
+      /** Text lines of the deposit transaction's message (CIP-0020 label 674), before the deposit code. */
+      messageLines: {
+        type: [String],
+        default: undefined,
+        validate: {
+          validator: (lines) =>
+            lines == null ||
+            lines.every(
+              (line) => Buffer.byteLength(String(line), "utf8") <= MESSAGE_LINE_MAX_BYTES,
+            ),
+          message: `Each message line must be at most ${MESSAGE_LINE_MAX_BYTES} bytes of UTF-8`,
+        },
+      },
+      /**
+       * Shown to a proposer before a wallet deposit is built. `{treasuryDonation}`, `{depositAmount}`,
+       * `{feeCap}` (in ada) and `{depositAddress}` are filled in when served.
+       */
+      acknowledgement: {
+        version: { type: String, required: false },
+        text: { type: String, required: false },
+        checkboxLabel: { type: String, required: false },
       },
     },
     /** Folder name of the proposal form components (e.g. "default", "budget2026"). Used by the frontend to load the correct form. */

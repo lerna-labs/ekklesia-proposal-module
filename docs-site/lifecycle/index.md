@@ -36,15 +36,15 @@ public. Archived snapshots are read-only.
 
 ## Transitions
 
-| From    | To                    | Who                | Closes at      |
-| ------- | --------------------- | ------------------ | -------------- |
-| (none)  | `draft`               | Any signed-in user | Submission end |
-| (none)  | `live`                | Any signed-in user | Submission end |
-| `draft` | `live`                | Proposer           | Submission end |
-| `draft` | deleted               | Proposer           | No limit       |
-| `live`  | `live` (new version)  | Proposer           | Review end     |
-| `live`  | `withdrawnByProposer` | Proposer           | Review end     |
-| `live`  | `withdrawnByAdmin`    | Vote admin         | Voting start   |
+| From    | To                    | Who                | Closes at                            |
+| ------- | --------------------- | ------------------ | ------------------------------------ |
+| (none)  | `draft`               | Any signed-in user | Submission end                       |
+| (none)  | `live`                | Any signed-in user | Submission end                       |
+| `draft` | `live`                | Proposer           | Submission end, or later (see below) |
+| `draft` | deleted               | Proposer           | No limit                             |
+| `live`  | `live` (new version)  | Proposer           | Review end                           |
+| `live`  | `withdrawnByProposer` | Proposer           | Review end                           |
+| `live`  | `withdrawnByAdmin`    | Vote admin         | Voting start                         |
 
 Once a proposal is live its status cannot be set back to draft, and a draft
 cannot be withdrawn: it is deleted instead.
@@ -52,7 +52,11 @@ cannot be withdrawn: it is deleted instead.
 The two openings differ. A draft can be created at any point up to the close of
 the submission window, including before it opens. Going live requires the
 submission window to be open at that moment, whether the proposal is submitted
-directly or promoted from a draft.
+directly or promoted from a draft, with one exception. On a cycle that requires
+a deposit, a draft created no later than `submissionEndDate` can still be
+promoted after it, for the cycle's late go-live period (30 minutes unless the
+cycle sets another), and goes live as it was last saved. The conditions are
+under [Deposits]({{ '/vote-cycles/' | relative_url }}#deposits).
 
 ## Editing a live proposal
 

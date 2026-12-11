@@ -35,6 +35,7 @@ function withNetwork(run) {
 }
 
 const BODY_KEYS = [
+  "depositCosignerKeyHash",
   "maintenanceMessage",
   "network",
   "networkId",
@@ -67,6 +68,7 @@ test("database connected and routes loaded: both answer 200, readiness carries t
         network: "preprod",
         networkId: 0,
         ...DEFAULT_SETTINGS,
+        depositCosignerKeyHash: null,
       });
     }),
   );
@@ -83,6 +85,7 @@ test("database disconnected: liveness 200, readiness 503 with no database detail
         network: "preprod",
         networkId: 0,
         ...DEFAULT_SETTINGS,
+        depositCosignerKeyHash: null,
       });
     }),
   );
