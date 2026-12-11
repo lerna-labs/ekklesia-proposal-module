@@ -1,13 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
-import {
-  CONTENT_SECURITY_POLICY,
-  contentSecurityPolicyReportOnly,
-} from "../contentSecurityPolicy.js";
+import { contentSecurityPolicyReportOnly } from "../contentSecurityPolicy.js";
 
 const EXPECTED_POLICY =
   "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
@@ -27,12 +24,9 @@ async function withServer(run) {
     return await run(`http://127.0.0.1:${server.address().port}`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
   }
 }
-
-test("the policy is the expected string", () => {
-  assert.equal(CONTENT_SECURITY_POLICY, EXPECTED_POLICY);
-});
 
 for (const path of ["/", "/votes/example"]) {
   test(`HTML response at ${path} is report-only and never enforcing`, async () => {
