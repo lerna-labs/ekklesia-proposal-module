@@ -18,6 +18,10 @@ import { publicReadLimiter } from "./helper/rateLimiters.js";
 import { setRoutesLoaded } from "./helper/healthTiers.js";
 import { getSignInSettings } from "./helper/signInSettings.js";
 import { warnUnloadableExcludeScripts } from "./validation/applyPublicFieldExclusion.js";
+import { loadCosignerKeys, reportCosignerKeyUse } from "./deposit/cosigner.js";
+import { checkLiveIntentIndex } from "./deposit/intents.js";
+import { startSettlementSweep, stopSettlementSweep } from "./deposit/settlement.js";
+import { instanceIdOf } from "./deposit/settings.js";
 
 // Initialize console with timestamps
 initializeConsole();
@@ -37,6 +41,12 @@ try {
 } catch (error) {
   console.error(error.message);
   process.exit(1);
+}
+
+// Deposit co-signing keys are read once, from the files the configuration names.
+loadCosignerKeys();
+if (String(process.env.INSTANCE_ID ?? "").trim() !== "" && !instanceIdOf()) {
+  console.error("INSTANCE_ID is not a UUID; deposits are refused until it is fixed");
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -79,7 +89,19 @@ async function startServer() {
           err?.message ?? err,
         );
       }
+      const liveIntentIndex = await checkLiveIntentIndex();
+      if (!liveIntentIndex.ok) {
+        console.error(
+          `Deposit intents: ${liveIntentIndex.reason}; the wallet deposit path stays off until __scripts/admin/ensure-deposit-intent-index.mjs has run`,
+        );
+      }
+      try {
+        await reportCosignerKeyUse();
+      } catch (err) {
+        console.error(`Deposit co-signing key use could not be read: ${err?.name ?? "Error"}`);
+      }
     }
+    startSettlementSweep({ isReady: isDatabaseConnected });
 
     // Public read rate limit (200/min per IP): apply only to GET /api/v0/votes, /proposals, /comments
     app.use("/api/v0", (req, res, next) => {
@@ -151,6 +173,7 @@ async function startServer() {
       if (shuttingDown) return;
       shuttingDown = true;
       setRoutesLoaded(false);
+      stopSettlementSweep();
       console.info(`Received ${signal}; draining HTTP server…`);
 
       const forceTimer = setTimeout(() => {

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Ekklesia Proposal Module API
-  version: 0.2.0
+  version: 0.3.0
   description: >
     The Ekklesia Proposal Module collects governance proposals, opens them to
     public comment, and holds them through a review period before a vote is
@@ -35,6 +35,8 @@ tags:
     description: Wallet authentication and session management
   - name: Vote Cycles
     description: Proposal rounds and the date windows that govern them
+  - name: Deposits
+    description: A proposer's deposit for a cycle, paid from a CIP-30 wallet
   - name: Proposals
     description: Proposal creation, listing, versioning and withdrawal
   - name: Comments
@@ -416,6 +418,506 @@ paths:
                 $ref: "#/components/schemas/Error"
 
   # ---------------------------------------------------------------------------
+  # Deposits
+  # ---------------------------------------------------------------------------
+  /api/v0/votes/{voteId}/deposit:
+    parameters:
+      - $ref: "#/components/parameters/VoteId"
+    get:
+      operationId: getDepositState
+      tags: [Deposits]
+      summary: Get the proposer's deposit state for a cycle
+      description: >
+        Returns, for the signed-in proposer only, what the cycle's deposit
+        requires, the cycle's deposit code and slot window, the acknowledgement
+        to accept before a wallet deposit, the co-signing key hash, the
+        proposer's live or last deposit intent for the cycle, and the
+        proposer's confirmed deposits for the cycle whose hash no proposal past
+        draft carries. It takes no proposal id.
+
+
+        The proposer's intents for the cycle are settled from chain data
+        before the state is read, so a reader sees the latest state without
+        waiting for the periodic sweep. When chain data is unavailable the
+        stored state is returned with `settlement: unknown`.
+
+
+        `walletPath.available` is false, with a stable code in
+        `walletPath.reason`, when the session cannot use the wallet path (for
+        example a DRep or multisig session), the cycle or the instance has it
+        off, no co-signing key is loaded, the instance has no instance id or no
+        network that deposits support, or chain data is unavailable. Unless the
+        instance lacks its instance id or network, the transaction hash option
+        stays open.
+
+
+        **Rate limit:** 30 requests per minute per signed-in identity, shared
+        between the deposit state and the deposit intent list and counted apart
+        from the write endpoints, and 300 requests per minute per IP before the
+        session is checked.
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The proposer's deposit state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositState"
+        "401":
+          description: Missing or invalid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: No cycle with that id (`VOTE_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "429":
+          description: >
+            More than 30 requests in a minute from this identity to the deposit
+            state and the deposit intent list, or more than 300 from this IP.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The deposit state could not be read (`INTERNAL`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+
+  /api/v0/votes/{voteId}/deposit/intents:
+    parameters:
+      - $ref: "#/components/parameters/VoteId"
+    get:
+      operationId: listDepositIntents
+      tags: [Deposits]
+      summary: List a cycle's deposit intents
+      description: >
+        Lists every deposit intent of the cycle with its state, newest first,
+        for the cycle's admins only. Transaction bytes are not included.
+
+
+        **Rate limit:** 30 requests per minute per signed-in identity, shared
+        between the deposit state and the deposit intent list and counted apart
+        from the write endpoints, and 300 requests per minute per IP before the
+        session is checked.
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: state
+          in: query
+          description: Only intents in this state.
+          schema:
+            $ref: "#/components/schemas/DepositIntentState"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of intents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DepositIntentRecord"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          description: >
+            An unknown `state` (`INVALID_REQUEST`), invalid pagination, or a
+            repeated parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or invalid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The caller is not an admin of this cycle (`NOT_VOTE_ADMIN`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "404":
+          description: No cycle with that id (`VOTE_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "429":
+          description: >
+            More than 30 requests in a minute from this identity to the deposit
+            state and the deposit intent list, or more than 300 from this IP.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The intents could not be listed (`INTERNAL`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+    post:
+      operationId: prepareDeposit
+      tags: [Deposits]
+      summary: Prepare a wallet deposit
+      description: >
+        Builds the deposit transaction for the signed-in proposer and the
+        cycle, stores it as a `prepared` intent, and returns it unsigned for
+        the wallet to sign. It takes no proposal id.
+
+
+        The session must be a stake key session that may submit proposals on
+        this instance, and not a multisig session. The cycle must require a
+        deposit and have `depositOptions.walletPathEnabled` set, the instance
+        must allow wallet deposits and hold a co-signing key, and the version
+        and hash sent must match the cycle's current acknowledgement. The
+        chain tip must be at or above `invalidBefore` and below
+        `invalidHereafter`, with at least 300 slots between the tip and the
+        transaction's validity end.
+
+
+        Each reference in `utxoRefs` is read from the chain. A reference that
+        is spent, unknown, at an address that is not a base address of a
+        payment key and the session's stake key, or that carries a datum or a
+        script is dropped. Amounts and addresses come from the chain, never
+        from the request. While an earlier intent of the proposer for this
+        cycle can still be valid, the new transaction also spends one of its
+        inputs.
+
+
+        The transaction carries the treasury donation and the payment to the
+        deposit address the cycle requires, the co-signing key and the
+        proposer's stake key as required signers, and a label 674 message
+        whose last line is the cycle's deposit code after any `messageLines`.
+        Its validity starts at `invalidBefore` and ends 1,800 slots after the
+        tip, or at `invalidHereafter` if that is earlier. The ledger accepts a
+        transaction only in a slot below its validity end, so a block that
+        holds a built transaction is always inside the cycle's window.
+
+
+        A proposer has at most one live intent per cycle. A `prepared` intent
+        that is not being signed and has at least 300 slots of validity left,
+        unspent inputs, the current acknowledgement and the current co-signing
+        key is returned as it is, with `200`; an unsigned intent that no longer
+        qualifies is voided and replaced. While an intent is being signed or a
+        signed intent is in flight, the request is refused with
+        `LIVE_INTENT_EXISTS`.
+
+
+        **Rate limit:** 10 requests per minute per signed-in identity, shared
+        with the other authenticated write endpoints, and 300 requests per
+        minute per IP before the session is checked.
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DepositPrepareRequest"
+      responses:
+        "200":
+          description: The proposer's existing prepared intent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositIntentWithTx"
+        "201":
+          description: >
+            A new prepared intent. `tx` is the unsigned transaction as CBOR
+            hex.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositIntentWithTx"
+        "400":
+          description: The body is not valid (`INVALID_REQUEST`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "401":
+          description: Missing or invalid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: >
+            The session cannot use the wallet path
+            (`SESSION_TYPE_UNSUPPORTED`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "404":
+          description: No cycle with that id (`VOTE_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "409":
+          description: >
+            A wallet deposit cannot be started for this cycle now
+            (`DEPOSIT_UNAVAILABLE`), the tip is below `invalidBefore`, at or
+            above `invalidHereafter`, or leaves under 300 slots of validity
+            (`OUTSIDE_WINDOW`), the
+            acknowledgement has changed (`ACKNOWLEDGEMENT_OUTDATED`, with the
+            current one in `details.acknowledgement`), or a signed intent is in
+            flight (`LIVE_INTENT_EXISTS`, with it in `intent`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "422":
+          description: >
+            No usable UTxO under the session's stake key
+            (`NO_ELIGIBLE_INPUTS`), not enough ada under it
+            (`INSUFFICIENT_FUNDS`), or a transaction that would need too many
+            inputs (`TOO_MANY_INPUTS`), carry too many tokens in its change
+            (`TOO_MANY_TOKENS`) or be too large (`TX_TOO_LARGE`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "429":
+          description: >
+            More than 10 requests in a minute from this identity to the
+            authenticated write endpoints, or more than 300 from this IP.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The deposit could not be prepared (`INTERNAL`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "503":
+          description: >
+            Chain data is unavailable (`PROVIDER_UNAVAILABLE`; retry after
+            `Retry-After`), or the instance has no instance id
+            (`INSTANCE_ID_NOT_SET`) or no network that deposits support
+            (`NETWORK_NOT_SET`).
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, with `PROVIDER_UNAVAILABLE`.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+
+  /api/v0/votes/{voteId}/deposit/intents/{intentId}/witness:
+    parameters:
+      - $ref: "#/components/parameters/VoteId"
+      - $ref: "#/components/parameters/DepositIntentId"
+    post:
+      operationId: witnessDeposit
+      tags: [Deposits]
+      summary: Sign and submit a prepared deposit
+      description: >
+        Takes the wallet's answer to `signTx(tx, true)` (CIP-30), checks its
+        signatures against the stored transaction body, co-signs, and submits
+        the transaction. The intent must be `prepared` and belong to the
+        signed-in proposer.
+
+
+        Every payment key of the inputs and the session's stake key must have
+        a valid witness. When the stake key's witness is the only one missing,
+        the intent is voided and the request refused with
+        `STAKE_KEY_NOT_SIGNED`; the transaction hash option stays open. When a
+        payment key's witness is missing, the request is refused with
+        `WITNESS_MISSING` and the intent stays `prepared`. With fewer than 300
+        slots of validity left, the intent is voided and the request refused
+        with `VALIDITY_TOO_SHORT`.
+
+
+        Only one request co-signs an intent. The signed transaction is the
+        stored body bytes, the merged witness set and the stored auxiliary
+        data, and its id is the hash of the stored body. Once signed, the
+        intent cannot be cancelled or replaced: it ends as `confirmed` or
+        `expired`.
+
+
+        **Rate limit:** 10 requests per minute per signed-in identity, shared
+        with the other authenticated write endpoints, and 300 requests per
+        minute per IP before the session is checked.
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DepositWitnessRequest"
+      responses:
+        "200":
+          description: >
+            The intent, `submitted` when a node accepted the transaction and
+            `submitting` otherwise, and the signed transaction as CBOR hex in
+            `tx`, which a client may also hand to the wallet to submit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositIntentWithTx"
+        "400":
+          description: >
+            The body is not valid (`INVALID_REQUEST`), or the wallet's answer
+            is neither a witness set nor a transaction (`WITNESS_UNDECODABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "401":
+          description: Missing or invalid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: >
+            No cycle with that id (`VOTE_NOT_FOUND`), or no intent of the
+            proposer with that id on the cycle (`INTENT_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "409":
+          description: >
+            The intent is not `prepared` (`INTENT_NOT_PREPARED`), another
+            request is signing it (`INTENT_BUSY`), too little validity is left
+            (`VALIDITY_TOO_SHORT`), or wallet deposits are no longer available
+            for the cycle (`DEPOSIT_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "422":
+          description: >
+            A required signature is missing: only the stake key's
+            (`STAKE_KEY_NOT_SIGNED`), or a payment key's (`WITNESS_MISSING`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "429":
+          description: >
+            More than 10 requests in a minute from this identity to the
+            authenticated write endpoints, or more than 300 from this IP.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: >
+            The deposit could not be signed or submitted (`INTERNAL`). Read
+            the deposit state before trying again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "503":
+          description: >
+            Chain data is unavailable (`PROVIDER_UNAVAILABLE`; retry after
+            `Retry-After`), or the instance has no instance id
+            (`INSTANCE_ID_NOT_SET`) or no network that deposits support
+            (`NETWORK_NOT_SET`).
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, with `PROVIDER_UNAVAILABLE`.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+
+  /api/v0/votes/{voteId}/deposit/intents/{intentId}:
+    parameters:
+      - $ref: "#/components/parameters/VoteId"
+      - $ref: "#/components/parameters/DepositIntentId"
+    delete:
+      operationId: cancelDeposit
+      tags: [Deposits]
+      summary: Cancel a prepared deposit
+      description: >
+        Voids a `prepared` intent of the signed-in proposer. An intent the
+        server has signed cannot be cancelled.
+
+
+        **Rate limit:** 10 requests per minute per signed-in identity, shared
+        with the other authenticated write endpoints, and 300 requests per
+        minute per IP before the session is checked.
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The voided intent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [intent]
+                properties:
+                  intent:
+                    $ref: "#/components/schemas/DepositIntent"
+        "401":
+          description: Missing or invalid session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: >
+            No cycle with that id (`VOTE_NOT_FOUND`), or no intent of the
+            proposer with that id on the cycle (`INTENT_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "409":
+          description: >
+            The intent is not `prepared` (`INTENT_NOT_PREPARED`) or is being
+            signed (`INTENT_BUSY`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+        "429":
+          description: >
+            More than 10 requests in a minute from this identity to the
+            authenticated write endpoints, or more than 300 from this IP.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The deposit could not be cancelled (`INTERNAL`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepositRefusal"
+
+  # ---------------------------------------------------------------------------
   # Proposals
   # ---------------------------------------------------------------------------
   /api/v0/proposals:
@@ -538,8 +1040,15 @@ paths:
 
 
         Submitting live requires the submission window to be open. Where the
-        cycle configures a treasury donation, a verified donation transaction
-        hash is required, and one hash can back only one submitted proposal.
+        cycle requires a deposit (a treasury donation, a payment to its deposit
+        address, or both), the hash of one transaction that makes the whole
+        deposit is required in `metaData.treasuryDonationTxHash`. The
+        transaction must have an input of the proposer's stake address, at
+        least 10 confirmations, the cycle's `depositCode` as the last line of
+        its label 674 message, and its block in a slot from the cycle's
+        `invalidBefore` to its `invalidHereafter`, both included. One hash can
+        back only one submitted proposal, also after that proposal is
+        withdrawn.
 
 
         **Rate limit:** 10 requests per minute per signed-in identity.
@@ -560,8 +1069,13 @@ paths:
                 $ref: "#/components/schemas/Proposal"
         "400":
           description: >
-            Validation failed, the submission window is closed, or the treasury
-            donation hash is missing, unverifiable or already used.
+            Validation failed, the submission window is closed, or the deposit
+            hash is missing, fails the deposit check or is already used. Every
+            refusal by the route's deposit check carries a `code`. The vote's
+            validation script runs before that check and may refuse a missing
+            hash itself, as a field error in the same shape with no `code`;
+            `DEPOSIT_HASH_REQUIRED` is the route's answer when the script lets
+            an empty hash through.
           content:
             application/json:
               schema:
@@ -586,8 +1100,10 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           description: >
-            The donation could not be verified because chain data was
-            unavailable. Retry after the interval given in `Retry-After`.
+            The deposit could not be checked: chain data was unavailable
+            (`PROVIDER_UNAVAILABLE`; retry after `Retry-After` when given), or
+            the instance has no instance id (`INSTANCE_ID_NOT_SET`) or no
+            network that deposits support (`NETWORK_NOT_SET`).
           headers:
             Retry-After:
               description: Seconds to wait before retrying.
@@ -670,6 +1186,25 @@ paths:
         Edits to a live proposal close when the cycle's review period ends.
 
 
+        A draft goes live under the same rules as `POST /proposals`, with one
+        addition. After `submissionEndDate`, a draft on a cycle that requires a
+        deposit can still go live up to and including the cycle's
+        `depositOptions.goLiveEndDate`, which is `submissionEndDate` plus the
+        cycle's `depositOptions.lateGoLiveMinutes`, when it was created on that
+        cycle no later than `submissionEndDate`, the request keeps the same
+        `voteId`, and its deposit passes the same check. Such a draft goes live
+        as it was last saved. The request body is validated as on any update,
+        but only its `status`, `voteId`, `metaData.treasuryDonationTxHash`,
+        `metaData.treasuryDonationConfirmed` and `metaData.legalDeclarations`
+        are used: the saved title, summary and `metaData` are checked against
+        the cycle's rules and go live, with each of those three `metaData`
+        fields taken from the request in place of the saved one when the
+        request carries a value for it (not null, and not a blank string).
+        Saving a draft, creating a proposal and taking any other draft live are
+        refused after `submissionEndDate`, so a draft has to be saved before
+        the submission window ends.
+
+
         **Rate limit:** 10 requests per minute per signed-in identity.
       security:
         - cookieAuth: []
@@ -689,7 +1224,9 @@ paths:
         "400":
           description: >
             Validation failed, the proposal is archived or withdrawn, a status change was
-            attempted on a live proposal, or the review period has ended.
+            attempted on a live proposal, the review period has ended, or the
+            deposit hash failed the deposit check when going live. Deposit
+            refusals are answered as for `POST /proposals`.
           content:
             application/json:
               schema:
@@ -727,8 +1264,10 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           description: >
-            The donation could not be verified because chain data was
-            unavailable.
+            The deposit could not be checked when going live: chain data was
+            unavailable (`PROVIDER_UNAVAILABLE`; retry after `Retry-After` when
+            given), or the instance has no instance id (`INSTANCE_ID_NOT_SET`)
+            or no network that deposits support (`NETWORK_NOT_SET`).
           headers:
             Retry-After:
               description: Seconds to wait before retrying.
@@ -1773,6 +2312,22 @@ components:
       schema:
         type: string
       example: 507f1f77bcf86cd799439012
+    VoteId:
+      name: voteId
+      in: path
+      required: true
+      description: Cycle id, 24 characters.
+      schema:
+        type: string
+      example: 507f1f77bcf86cd799439011
+    DepositIntentId:
+      name: intentId
+      in: path
+      required: true
+      description: Deposit intent id, 24 characters.
+      schema:
+        type: string
+      example: 507f1f77bcf86cd799439013
 
   schemas:
     # -------------------------------------------------------------------------
@@ -1785,6 +2340,9 @@ components:
         status:
           type: string
           enum: [error]
+        code:
+          type: string
+          description: Stable code of the refusal, on refusals that carry one.
         message:
           type: string
           description: Human-readable description of what was rejected.
@@ -1796,6 +2354,12 @@ components:
         status:
           type: string
           enum: [error]
+        code:
+          type: string
+          description: >
+            Stable code of a failed deposit check: `DEPOSIT_HASH_REQUIRED`,
+            `DEPOSIT_HASH_USED`, `TOO_FEW_CONFIRMATIONS`, `TOO_EARLY`,
+            `TOO_LATE`, `DEPOSIT_CODE_MISMATCH` or `DEPOSIT_NOT_VERIFIED`.
         message:
           type: string
           example: Validation failed
@@ -1887,6 +2451,12 @@ components:
           type: string
           nullable: true
           description: Banner text, when set.
+        depositCosignerKeyHash:
+          type: string
+          nullable: true
+          description: >
+            Hash of the key the instance co-signs wallet deposits with, or null
+            when none is loaded.
 
     VersionInfo:
       type: object
@@ -2107,6 +2677,80 @@ components:
               format: int64
               minimum: 0
               description: Minimum deposit in lovelace, or 0 when none applies.
+            walletPathEnabled:
+              type: boolean
+              description: >
+                Whether proposers can pay this cycle's deposit from a CIP-30
+                wallet, when the instance allows it.
+            lateGoLiveMinutes:
+              type: integer
+              minimum: 0
+              maximum: 1440
+              default: 30
+              description: >
+                Minutes after `submissionEndDate` in which a saved draft can
+                still go live (see `goLiveEndDate`). 0 means none. Served as
+                stored; a cycle stored without it uses the default. It has no
+                effect on a cycle that requires no deposit.
+            messageLines:
+              type: array
+              description: >
+                Text lines of a wallet deposit transaction's label 674 message,
+                before the deposit code. Each is at most 64 bytes of UTF-8
+                (CIP-20).
+              items:
+                type: string
+            acknowledgement:
+              type: object
+              description: >
+                Shown to a proposer before a wallet deposit is built. The deposit
+                state route serves it with `{depositAddress}` and, in ada,
+                `{treasuryDonation}`, `{depositAmount}` and `{feeCap}` (rounded
+                up to two decimals) filled in.
+              properties:
+                version:
+                  type: string
+                  description: Version identifier, a free string.
+                text:
+                  type: string
+                checkboxLabel:
+                  type: string
+            depositCode:
+              type: string
+              nullable: true
+              description: >
+                Lowercase hex of `blake2b-256(utf8(instanceId) || utf8(voteId))`,
+                where `instanceId` is the instance id as a lowercase
+                36-character UUID and `voteId` is this cycle's `_id`. A deposit
+                transaction's label 674 `msg` array must end with exactly this
+                line. Null when the instance has no instance id. Computed when
+                served, never stored.
+              example: 3f1b0c8e2d7a4c19b6e5d2a1f0c9b8a7e6d5c4b3a2918f7e6d5c4b3a29180f7e
+            invalidBefore:
+              type: integer
+              nullable: true
+              description: >
+                Slot of `submissionStartDate` on the instance's network. A
+                deposit transaction counts when the slot of its block is at or
+                above this. Computed when served, never stored.
+            invalidHereafter:
+              type: integer
+              nullable: true
+              description: >
+                Slot of `submissionEndDate` on the instance's network, and the
+                last slot of the deposit window: a deposit transaction counts
+                when the slot of its block is at or below this. Computed when
+                served, never stored.
+            goLiveEndDate:
+              type: string
+              format: date-time
+              nullable: true
+              description: >
+                `submissionEndDate` plus `lateGoLiveMinutes`, as an ISO 8601
+                UTC time. Up to and including that time, a draft on a cycle
+                that requires a deposit can still go live (see
+                `PUT /api/v0/proposals/{proposalId}`). Null when the cycle has
+                no `submissionEndDate`. Computed when served, never stored.
         votingUrl:
           type: string
           description: Link to the voting platform for this cycle, when set.
@@ -2188,6 +2832,408 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    # -------------------------------------------------------------------------
+    # Deposits
+    # -------------------------------------------------------------------------
+    DepositIntentState:
+      type: string
+      description: >
+        `prepared`: built and stored, not signed by the server. `voided`:
+        abandoned before the server signed (cancelled, replaced, refused for
+        its stake key witness, or out of validity). `submitting`: signed, and
+        the submission may or may not have reached a node. `submitted`: a node
+        accepted it. `on_chain`: in a block, below 10 confirmations; it
+        returns to `submitted` if the block is rolled back. `confirmed`: at 10
+        confirmations or more. `expired`: provably cannot land. Live states are
+        `prepared`, `submitting`, `submitted` and `on_chain`: a proposer has at most one live intent per cycle.
+      enum: [prepared, voided, submitting, submitted, on_chain, confirmed, expired]
+
+    DepositRefusal:
+      type: object
+      required: [status, code, message]
+      properties:
+        status:
+          type: string
+          enum: [error]
+        code:
+          type: string
+          description: Stable code of the refusal.
+          enum:
+            - INVALID_REQUEST
+            - VOTE_NOT_FOUND
+            - INTENT_NOT_FOUND
+            - NOT_VOTE_ADMIN
+            - SESSION_TYPE_UNSUPPORTED
+            - DEPOSIT_UNAVAILABLE
+            - INSTANCE_ID_NOT_SET
+            - NETWORK_NOT_SET
+            - OUTSIDE_WINDOW
+            - ACKNOWLEDGEMENT_OUTDATED
+            - LIVE_INTENT_EXISTS
+            - INTENT_NOT_PREPARED
+            - INTENT_BUSY
+            - NO_ELIGIBLE_INPUTS
+            - INSUFFICIENT_FUNDS
+            - TOO_MANY_INPUTS
+            - TOO_MANY_TOKENS
+            - TX_TOO_LARGE
+            - VALIDITY_TOO_SHORT
+            - WITNESS_UNDECODABLE
+            - STAKE_KEY_NOT_SIGNED
+            - WITNESS_MISSING
+            - PROVIDER_UNAVAILABLE
+            - INTERNAL
+        message:
+          type: string
+          description: Human-readable description of the refusal.
+        intent:
+          allOf:
+            - $ref: "#/components/schemas/DepositIntent"
+          description: The intent the refusal concerns, when there is one.
+        details:
+          type: object
+          description: >
+            Further detail for some refusals: the invalid `field`, or the
+            current `acknowledgement` with `ACKNOWLEDGEMENT_OUTDATED`.
+
+    DepositAcknowledgement:
+      type: object
+      required: [version, text, label, hash]
+      description: >
+        The cycle's acknowledgement as a proposer sees it, with the configured
+        amounts and the fee cap filled in.
+      properties:
+        version:
+          type: string
+          description: The cycle's acknowledgement version, a free string.
+        text:
+          type: string
+        label:
+          type: string
+          description: The checkbox label.
+        hash:
+          type: string
+          description: >
+            Lowercase hex SHA-256 of the UTF-8 JSON array `[text, label]`.
+            Sent back with `version` when preparing a deposit.
+
+    DepositIntent:
+      type: object
+      required: [id, voteId, state, txId, validityEndTime, validityEndSlot]
+      properties:
+        id:
+          type: string
+        voteId:
+          type: string
+        state:
+          $ref: "#/components/schemas/DepositIntentState"
+        txId:
+          type: string
+          description: The transaction id, the hash of the stored body.
+        validityEndTime:
+          type: string
+          format: date-time
+          description: >
+            Wall-clock time of the transaction's validity end, from the chain
+            tip when it was built.
+        validityEndSlot:
+          type: integer
+          description: First slot at which the transaction is no longer valid.
+        invalidBefore:
+          type: integer
+          nullable: true
+          description: The transaction's validity interval start.
+        cosignerKeyHash:
+          type: string
+          description: Hash of the co-signing key the transaction was built with.
+        fee:
+          type: string
+          description: Fee in lovelace.
+        treasuryDonation:
+          type: string
+          description: Treasury donation in lovelace.
+        depositAddress:
+          type: string
+          nullable: true
+        depositAmount:
+          type: string
+          description: Payment to `depositAddress` in lovelace, "0" for none.
+        inputs:
+          type: array
+          description: The inputs the transaction spends, as `txhash#index`.
+          items:
+            type: string
+        acknowledgement:
+          type: object
+          description: The acknowledgement the proposer accepted.
+          properties:
+            version:
+              type: string
+            hash:
+              type: string
+            acceptedAt:
+              type: string
+              format: date-time
+        confirmations:
+          type: integer
+          nullable: true
+        voidReason:
+          type: string
+          nullable: true
+          enum: [cancel, replacement, validity, stake_key_not_signed, null]
+        createdAt:
+          type: string
+          format: date-time
+        signedAt:
+          type: string
+          format: date-time
+          nullable: true
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+        voidedAt:
+          type: string
+          format: date-time
+          nullable: true
+        expiredAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    DepositIntentRecord:
+      description: An intent as a cycle admin sees it, without transaction bytes.
+      allOf:
+        - $ref: "#/components/schemas/DepositIntent"
+        - type: object
+          properties:
+            proposerId:
+              type: string
+            walletName:
+              type: string
+            requiredInput:
+              type: string
+              nullable: true
+              description: >
+                An input of the proposer's previous intent that this
+                transaction also spends.
+            submissionCount:
+              type: integer
+            lastSubmittedAt:
+              type: string
+              format: date-time
+              nullable: true
+            lastSubmitOutcome:
+              type: string
+              nullable: true
+              enum: [accepted, inputs_spent, rejected, unknown, null]
+            lastSubmitDetail:
+              type: string
+              nullable: true
+            includedHeight:
+              type: integer
+              nullable: true
+            expiryObservedAt:
+              type: string
+              format: date-time
+              nullable: true
+            signedBytesKept:
+              type: boolean
+            alerts:
+              type: object
+              properties:
+                overdueAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+                leftChainAfterConfirmedAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+                submitRejectedAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+            lastSettledAt:
+              type: string
+              format: date-time
+              nullable: true
+            lastSettleError:
+              type: string
+              nullable: true
+            updatedAt:
+              type: string
+              format: date-time
+
+    DepositState:
+      type: object
+      required:
+        - voteId
+        - proposerId
+        - requiresDeposit
+        - requirement
+        - depositCode
+        - invalidBefore
+        - invalidHereafter
+        - acknowledgement
+        - cosignerKeyHash
+        - walletPath
+        - intent
+        - confirmedDeposits
+        - settlement
+      properties:
+        voteId:
+          type: string
+        proposerId:
+          type: string
+          description: The session's subject.
+        requiresDeposit:
+          type: boolean
+        requirement:
+          type: object
+          required: [treasuryDonation, depositAddress, depositAmount]
+          properties:
+            treasuryDonation:
+              type: string
+              description: Treasury donation in lovelace, "0" for none.
+            depositAddress:
+              type: string
+              nullable: true
+              description: Address the deposit is paid to, or null for none.
+            depositAmount:
+              type: string
+              description: Payment to `depositAddress` in lovelace, "0" for none.
+            messageLines:
+              type: array
+              description: Message lines that come before the deposit code.
+              items:
+                type: string
+        depositCode:
+          type: string
+          nullable: true
+          description: The cycle's deposit code, or null without an instance id.
+        invalidBefore:
+          type: integer
+          nullable: true
+          description: The slot of `submissionStartDate`.
+        invalidHereafter:
+          type: integer
+          nullable: true
+          description: The slot of `submissionEndDate`.
+        acknowledgement:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/DepositAcknowledgement"
+          nullable: true
+          description: >
+            Null when the cycle requires no deposit, configures no
+            acknowledgement, or chain data is unavailable.
+        feeCap:
+          type: string
+          nullable: true
+          description: >
+            Fee of a transaction of the maximum size under the current protocol
+            parameters, in lovelace: fee per byte times maximum transaction
+            size plus the fixed fee.
+        cosignerKeyHash:
+          type: string
+          nullable: true
+          description: Hash of the current co-signing key, or null when none is loaded.
+        walletPath:
+          type: object
+          required: [available, reason]
+          properties:
+            available:
+              type: boolean
+            reason:
+              type: string
+              nullable: true
+              description: >
+                Why the wallet path is not available, as a refusal code
+                (`SESSION_TYPE_UNSUPPORTED`, `DEPOSIT_UNAVAILABLE`,
+                `INSTANCE_ID_NOT_SET`, `NETWORK_NOT_SET` or
+                `PROVIDER_UNAVAILABLE`); null when it is.
+            message:
+              type: string
+              nullable: true
+        intent:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/DepositIntent"
+          nullable: true
+          description: The proposer's live intent for the cycle, else the last one.
+        confirmedDeposits:
+          type: array
+          description: >
+            The proposer's confirmed deposits for the cycle whose hash no
+            proposal past draft carries. A deposit leaves the list once a
+            proposal carrying its hash goes live.
+          items:
+            type: object
+            required: [txHash]
+            properties:
+              txHash:
+                type: string
+              intentId:
+                type: string
+              confirmedAt:
+                type: string
+                format: date-time
+              confirmations:
+                type: integer
+        settlement:
+          type: string
+          enum: [settled, unknown]
+          description: >
+            `unknown` when chain data was unavailable and the intents were not
+            settled before reading.
+
+    DepositPrepareRequest:
+      type: object
+      required: [utxoRefs, acknowledgement]
+      properties:
+        utxoRefs:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: References of the wallet's UTxOs, as `txhash#index`.
+          items:
+            type: string
+            pattern: "^[0-9a-fA-F]{64}#[0-9]{1,6}$"
+        walletName:
+          type: string
+          maxLength: 64
+          description: The wallet's name, kept on the intent.
+        acknowledgement:
+          type: object
+          required: [version, hash]
+          description: The version and hash of the acknowledgement the proposer accepted.
+          properties:
+            version:
+              type: string
+            hash:
+              type: string
+
+    DepositWitnessRequest:
+      type: object
+      required: [witness]
+      properties:
+        witness:
+          type: string
+          description: >
+            The wallet's answer to `signTx(tx, true)` as hex: a witness set
+            (CIP-30, `api.signTx`), or a whole transaction.
+
+    DepositIntentWithTx:
+      type: object
+      required: [intent, tx]
+      properties:
+        intent:
+          $ref: "#/components/schemas/DepositIntent"
+        tx:
+          type: string
+          description: The transaction as CBOR hex.
 
     # -------------------------------------------------------------------------
     # Proposals
@@ -2385,7 +3431,12 @@ components:
           description: >
             Same body as creation. On a live proposal the status must stay
             `live`, and the treasury donation hash is ignored in favour of the
-            one it was submitted with.
+            one it was submitted with. On a draft that goes live after
+            `submissionEndDate`, only `status`, `voteId`,
+            `metaData.treasuryDonationTxHash`,
+            `metaData.treasuryDonationConfirmed` and
+            `metaData.legalDeclarations` are used, and the draft goes live as
+            it was last saved (see `PUT /api/v0/proposals/{proposalId}`).
 
     WithdrawalRequest:
       type: object

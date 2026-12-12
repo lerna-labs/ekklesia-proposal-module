@@ -10,7 +10,8 @@
     "test:guards": "node __tests/run-guards.js",
     "test:mailer": "node --test mailer/tests/*.test.js",
     "test:helper": "node --test helper/__tests__/*.test.js",
-    "test": "npm run test:guards && npm run test:mailer && npm run test:helper",
+    "test:deposit": "node --test deposit/tests/*.test.js",
+    "test": "npm run test:guards && npm run test:mailer && npm run test:helper && npm run test:deposit",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -29,7 +30,7 @@
   },
   "dependencies": {
     "@emurgo/cardano-serialization-lib-nodejs": "^15.0.3",
-    "@lerna-labs/ekklesia-helpers": "^4.0.0",
+    "@lerna-labs/ekklesia-helpers": "^4.1.0",
     "@meshsdk/core": "^1.9.1",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
