@@ -6,6 +6,7 @@ const API_URL = import.meta.env.VITE_API_URL;
 
 // proposal-module specific function
 import { clearPreviewStorage } from "#lib/previewProposalStorage.js";
+import { clearSignInWallet } from "#lib/WalletSigner/signInWallet.js";
 
 // Create a writable store to manage the session
 export const loggedIn = writable(false);
@@ -53,6 +54,7 @@ function clearClientSessionState({ openLogin = false, notify = false } = {}) {
     // proposal-module specific cleanup
     clearPreviewStorage();
   }
+  clearSignInWallet();
 
   // Clear session stores
   sessionExpiresAt.set(null);

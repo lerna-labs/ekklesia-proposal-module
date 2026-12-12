@@ -23,6 +23,7 @@
   import WalletMinimalIcon from "@lucide/svelte/icons/wallet-minimal";
   import { Input } from "#lib/components/ui/input/index.js";
   import { log } from "#lib/WalletSigner/logger.js";
+  import { setSignInWallet } from "#lib/WalletSigner/signInWallet.js";
   import { onMount } from "svelte";
   let { ballot = false, mode, dark, tx, buttonText = "Submit Votes" } = $props();
   let open = $state(false);
@@ -108,6 +109,8 @@
     const { expiresIn } = event.detail;
     setSessionExpiry(expiresIn);
     loggedIn.set(true);
+    // CardanoSigner sign-in carries no wallet key, which clears any earlier one
+    setSignInWallet(event.detail.walletName);
     toast.success("Login successful");
     // get user data
     const getUser = await api.fetch(fetch, "/session/");
