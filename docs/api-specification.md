@@ -5,9 +5,9 @@
 | Field              | Detail                                                                 |
 |--------------------|------------------------------------------------------------------------|
 | **Document Title** | API Specification                                                      |
-| **Version**        | 1.7.0                                                                  |
+| **Version**        | 1.8.0                                                                  |
 | **Created**        | February 3, 2026                                                       |
-| **Last Revised**   | November 27, 2026                                                      |
+| **Last Revised**   | December 11, 2026                                                      |
 | **Companion Doc**  | [System Architecture Specification](system-architecture.md)            |
 | **Prepared By**    | Adam Dean · <adam@crypto2099.io>, Mad Orkestra · <mad@madorkestra.com> |
 | **Status**         | Draft                                                                  |
@@ -186,6 +186,7 @@
         - [Request Body](#request-body-11)
         - [Success Response — `200 OK`](#success-response--200-ok-21)
         - [Error Response — `400 Bad Request`](#error-response--400-bad-request-21)
+    - [5.10 Wallet deposits](#510-wallet-deposits)
   - [6. Rate Limiting \& Caching](#6-rate-limiting--caching)
   - [7. Error Responses](#7-error-responses)
     - [7.1 Response format](#71-response-format)
@@ -1136,7 +1137,8 @@ when shutdown begins. The body has exactly these keys in both cases:
     "multisig": false
   },
   "proposalSignerTypes": ["stake"],
-  "maintenanceMessage": null
+  "maintenanceMessage": null,
+  "depositCosignerKeyHash": null
 }
 ```
 
@@ -1150,6 +1152,8 @@ when shutdown begins. The body has exactly these keys in both cases:
 - `proposalSignerTypes` lists the sign types allowed to create and manage their
   own proposals (§5.1 to §5.4).
 - `maintenanceMessage` is the banner text, or `null` when there is no banner.
+- `depositCosignerKeyHash` is the hash of the key the instance co-signs wallet
+  deposits with (§5.10), or `null` when none is loaded.
 - A database connection that reports closed turns readiness `503` at once.
   Otherwise the ping result is reused for 3 seconds, and a ping that has not
   answered within 2 seconds counts as failed.
@@ -1548,7 +1552,7 @@ status) is rejected with `400 Bad Request` if the current time is after the
 vote's `submissionEndDate`. Submitting with `status: "live"`is also rejected if
 the current time is before the vote's `submissionStartDate` (the submission
 window has not yet opened). Draft proposals may be created or updated only while
-the current time is before`submissionEndDate`.
+the current time is before `submissionEndDate`, apart from late go-live (§5.2).
 
 #### Headers
 
@@ -1711,12 +1715,25 @@ Returned when:
 - `status` is `"live"` but the current time is before the vote's
   `submissionStartDate` (the submission window has not yet opened)
 - `status` is not `"draft"` or `"live"` for new proposals
-- `status` is `"live"` and the vote requires a treasury donation, but on-chain
-  verification of `metaData.treasuryDonationTxHash` fails a genuine check
-  (missing/invalid hash, wrong stake key, insufficient donation, transaction
-  not found on chain, or hash already used by another non-draft / non-archived
-  proposal globally — including under concurrent promote races).
-  These responses include an `errors` tree for `metaData.treasuryDonationTxHash`.
+- `status` is `"live"` and the vote requires a deposit (a treasury donation, a
+  payment to `depositAddress`, or both), but on-chain verification of
+  `metaData.treasuryDonationTxHash` fails a genuine check: missing or invalid
+  hash, no input of the proposer's stake address, a donation or payment below
+  the vote's, fewer than 10 confirmations, a label 674 `msg` array that does not
+  end with the vote's `depositCode`, a block slot below `invalidBefore` or above
+  `invalidHereafter`, a transaction not found on chain, or a
+  hash already used by another non-draft proposal globally, including after that
+  proposal is withdrawn. Every refusal by the route's deposit check includes an
+  `errors` tree for `metaData.treasuryDonationTxHash` and a `code`:
+  `DEPOSIT_HASH_REQUIRED`, `DEPOSIT_HASH_USED`, `TOO_FEW_CONFIRMATIONS`,
+  `TOO_EARLY`, `TOO_LATE`, `DEPOSIT_CODE_MISMATCH` or `DEPOSIT_NOT_VERIFIED`.
+  The vote's validation script runs before that check and may refuse a missing
+  hash itself, with an `errors` tree for the same field and no `code`;
+  `DEPOSIT_HASH_REQUIRED` is the route's answer when the script lets an empty
+  hash through. When the deposit cannot be checked at all the response is `503`
+  with `code` `PROVIDER_UNAVAILABLE` (chain data unavailable),
+  `INSTANCE_ID_NOT_SET` or `NETWORK_NOT_SET` (no network that deposits support),
+  and no deposit is passed.
 
 ```json
 {
@@ -1757,6 +1774,7 @@ Or when treasury donation verification fails a genuine on-chain check:
 ```json
 {
   "status": "error",
+  "code": "DEPOSIT_NOT_VERIFIED",
   "message": "Validation failed",
   "errors": {
     "properties": {
@@ -1814,7 +1832,7 @@ included in the body.
 ```json
 {
   "status": "error",
-  "message": "Unable to verify treasury donation right now. Please retry shortly."
+  "message": "Unable to verify the transaction right now. Please retry shortly."
 }
 ```
 
@@ -1859,6 +1877,24 @@ compare-and-swap (CAS):
 For proposals that are not yet live (e.g. `"draft"`), the document is updated in
 place and no archived copy is created.
 
+**Late go-live:** On a vote that requires a deposit (a treasury donation, a
+payment to `depositAddress`, or both), a draft can still be updated to
+`status: "live"` after `submissionEndDate` for the vote's
+`depositOptions.lateGoLiveMinutes` (30 minutes by default), up to and including
+the time the vote API serves as `depositOptions.goLiveEndDate`. This applies
+only to a draft created on that vote no later than `submissionEndDate` whose
+request keeps the same `voteId`, and its deposit must pass the same check as at
+any go-live (§5.1). The draft goes live as it was last saved. The request body
+is validated as on any update, but only its `status`, `voteId`,
+`metaData.treasuryDonationTxHash`, `metaData.treasuryDonationConfirmed` and
+`metaData.legalDeclarations` are used: the saved title, summary and `metaData`
+are checked against the vote's rules and go live, with each of those three
+`metaData` fields taken from the request in place of the saved one when the
+request carries a value for it (not null, and not a blank string). After
+`submissionEndDate`, saving a draft, creating a proposal and taking any other
+draft live are refused, so a draft has to be saved before the submission window
+ends.
+
 #### Headers
 
 | Header   | Type   | Required | Description                                     |
@@ -1876,7 +1912,8 @@ place and no archived copy is created.
 Same structure as `POST /proposals` (see §5.1). Send the full proposal fields to
 retain, plus any changes. The `proposerId` and `voteId` cannot be changed. If
 updating to `status: "live"`, the submission window rules apply (current time
-must be within `submissionStartDate` and `submissionEndDate`), and all required
+must be within `submissionStartDate` and `submissionEndDate`, apart from late
+go-live above), and all required
 legal declarations must be present and accepted. **Once a proposal's status
 is `"live"`, the `status` field cannot be changed at all;** the server must
 ignore or reject any request that attempts to set a different `status` on a
@@ -1922,15 +1959,17 @@ Returned when:
   applicable).
 - The proposal's current status is `"live"` and the request attempts to change
   `status` to any other value (once live, status is immutable).
+- The proposal's current status is `"withdrawnByProposer"` or `"withdrawnByAdmin"`
+  (withdrawn proposals are read-only, whatever `status` the body carries).
 - Updating to `status: "live"` outside the vote's submission window (after
-  `submissionEndDate` or before `submissionStartDate`).
+  `submissionEndDate` or before `submissionStartDate`), other than late go-live.
 - Updating to `status: "live"` without required legal declarations.
 - Current time is after the vote's `reviewEndDate` (the proposal is locked and
   cannot be updated).
-- Promoting to `status: "live"` when the vote requires a treasury donation and
-  on-chain verification of `metaData.treasuryDonationTxHash` fails a genuine
-  check (same cases as `POST /proposals` §5.1, including concurrent reuse of
-  a hash already claimed by another non-draft / non-archived proposal). These
+- Promoting to `status: "live"` when the vote requires a deposit and on-chain
+  verification of `metaData.treasuryDonationTxHash` fails a genuine check
+  (same cases and codes as `POST /proposals` §5.1, including a hash another
+  non-draft proposal already carries). These
   responses include an `errors` tree for `metaData.treasuryDonationTxHash`.
 
 ```json
@@ -2014,7 +2053,7 @@ never included in the body.
 ```json
 {
   "status": "error",
-  "message": "Unable to verify treasury donation right now. Please retry shortly."
+  "message": "Unable to verify the transaction right now. Please retry shortly."
 }
 ```
 
@@ -2790,6 +2829,35 @@ Missing, invalid, expired, or secret-mismatched token.
 
 ---
 
+### 5.10 Wallet deposits
+
+A proposer signed in with a stake key can pay a vote's deposit from a CIP-30
+wallet when the vote's `depositOptions.walletPathEnabled` is `true`,
+`DEPOSIT_WALLET_PATH_DISABLED` does not turn it off, and a co-signing key is
+loaded from `DEPOSIT_COSIGNER_KEY_FILE`. The deposit belongs to the proposer and
+the vote, not to a proposal: once confirmed, its hash is stored on a draft like
+a pasted hash and checked the same way when the proposal goes live (§5.1).
+
+| Route | Purpose |
+|-------|---------|
+| `GET /votes/{voteId}/deposit` | The session proposer's deposit state for the vote: requirement, `depositCode`, `invalidBefore`, `invalidHereafter`, `invalidBeforeTime`, `invalidHereafterTime` (the UTC time at which each slot begins, as an ISO 8601 string in whole seconds with a `Z` suffix, `null` where the slot is `null`), the acknowledgement to accept, the co-signing key hash, `walletPath`, the live or last intent, and the confirmed deposits no non-draft proposal carries, each with `draftProposalIds`, the ids, sorted, of the proposer's own draft proposals on the vote that carry its hash. Settles the proposer's intents for the vote first. |
+| `POST /votes/{voteId}/deposit/intents` | Builds the deposit transaction from `utxoRefs` (at most 200), after checking the acknowledgement `version` and `hash`, and stores it as a `prepared` intent. Answers `{ intent, tx }` with the unsigned transaction. |
+| `POST /votes/{voteId}/deposit/intents/{intentId}/witness` | Checks the wallet's `witness` against the stored body, co-signs, submits, and answers `{ intent, tx }` with the signed transaction. |
+| `DELETE /votes/{voteId}/deposit/intents/{intentId}` | Voids a `prepared` intent. |
+| `GET /votes/{voteId}/deposit/intents` | The vote's intents with their states, for the vote's admins. |
+
+All five require a session. The two reads share a limit of 30 requests per
+minute per user, and the three writes count against the authenticated write
+limit of 10 per minute per user (§6). Every refusal carries a stable `code`
+beside `status` and `message`; a provider failure answers `503` with
+`Retry-After`. The intent states are `prepared`, `voided`, `submitting`,
+`submitted`, `on_chain`, `confirmed` and `expired`, and a proposer has at most
+one live intent (`prepared`, `submitting`, `submitted` and `on_chain`) per vote.
+The OpenAPI description in `docs-site/api/openapi.yaml` gives every field, code
+and response.
+
+---
+
 ## 6. Rate Limiting & Caching
 
 Rate limiting is applied per IP or per authenticated user as indicated below.
@@ -2811,8 +2879,9 @@ present; session and write endpoints must not be cached.
 | `PUT /session` (complete sign-in)                                                                                                                                                                                                                                                        | 10 per IP   | 1 min  | —              |
 | `GET /session` (check session)                                                                                                                                                                                                                                                           | 60 per IP   | 1 min  | —              |
 | `DELETE /session` (logout)                                                                                                                                                                                                                                                               | 20 per IP   | 1 min  | —              |
-| **Authenticated write (Section 5)** — `POST /proposals`, `PUT /proposals/{proposalId}`, `PUT /proposals/{proposalId}/withdraw`, `DELETE /proposals/{proposalId}`, `POST /comments`, `PUT /comments/{commentId}`, `POST /comments/{commentId}/like`, `PUT /comments/{commentId}/withdraw` | 10 per user | 1 min  | —              |
-| **Authenticated write, before token verification (Section 5)** — the eleven authenticated write routes: `POST /proposals`, `PUT /proposals/{proposalId}`, `PUT /proposals/{proposalId}/withdraw`, `DELETE /proposals/{proposalId}`, `POST /comments`, `PUT /comments/{commentId}`, `POST /comments/{commentId}/like`, `PUT /comments/{commentId}/withdraw`, `DELETE /notifications/pending`, `PUT /notifications`, `POST /notifications/resend` | 300 per IP | 1 min | — |
+| **Authenticated write (Section 5)** — `POST /proposals`, `PUT /proposals/{proposalId}`, `PUT /proposals/{proposalId}/withdraw`, `DELETE /proposals/{proposalId}`, `POST /comments`, `PUT /comments/{commentId}`, `POST /comments/{commentId}/like`, `PUT /comments/{commentId}/withdraw`, and the three deposit writes `POST /votes/{voteId}/deposit/intents`, `POST /votes/{voteId}/deposit/intents/{intentId}/witness` and `DELETE /votes/{voteId}/deposit/intents/{intentId}` (§5.10) | 10 per user | 1 min  | —              |
+| **Deposit reads (§5.10)** — `GET /votes/{voteId}/deposit` and `GET /votes/{voteId}/deposit/intents`, counted apart from the writes | 30 per user | 1 min | — |
+| **Authenticated write, before token verification (Section 5)** — the eleven authenticated write routes: `POST /proposals`, `PUT /proposals/{proposalId}`, `PUT /proposals/{proposalId}/withdraw`, `DELETE /proposals/{proposalId}`, `POST /comments`, `PUT /comments/{commentId}`, `POST /comments/{commentId}/like`, `PUT /comments/{commentId}/withdraw`, `DELETE /notifications/pending`, `PUT /notifications`, `POST /notifications/resend`, and the five deposit routes (§5.10) | 300 per IP | 1 min | — |
 | `GET /notifications` | 200 per IP | 1 min | — |
 | `PUT /notifications`, `DELETE /notifications/pending`                                                                                                                                                                                                                                | Dedicated per-user write / verify-dispatch limiters | — | — |
 | `POST /notifications/resend`, `POST /notifications/verify`, `POST /notifications/unsubscribe`                                                                                                                                                                                            | Dedicated route limiters (resend / verify / unsubscribe) | — | — |
@@ -2847,7 +2916,7 @@ validation; clients should not rely on them.
 | **404 Not Found**             | Resource not found.                 | No resource for the given id. For `GET /proposals/{proposalId}`, when the proposal exists but the caller is not allowed to see it, the API returns **403 Forbidden** instead.                              |
 | **409 Conflict**              | Concurrent or state conflict.       | Live proposal update lost optimistic version CAS (retry after re-fetch); notification `PUT` while a different `pendingEmail` is awaiting verification (`PENDING_EMAIL_EXISTS`).                            |
 | **429 Too Many Requests**     | Rate limit exceeded.                | Per-IP or per-user limit exceeded (see Section 6).                                                                                                                                                         |
-| **503 Service Unavailable**   | Temporary dependency failure.       | Live proposal submit/update cannot verify treasury donation because chain-data providers are unavailable or throttled (retry; honour `Retry-After` when present). Also used when a vote validation script cannot be loaded. |
+| **503 Service Unavailable**   | Temporary dependency failure.       | Live proposal submit/update cannot verify the deposit because chain-data providers are unavailable or throttled (retry; honour `Retry-After` when present), or the instance has no `INSTANCE_ID` (`INSTANCE_ID_NOT_SET`) or no network that deposits support (`NETWORK_NOT_SET`). Deposit routes answer `503` with `Retry-After` when chain data is unavailable. Also used when a vote validation script cannot be loaded. |
 | **500 Internal Server Error** | Server-side failure.                | Unexpected errors (e.g. database failure). The `message` may be generic; details are not guaranteed. Provider outages during treasury verification use **503**, not 500.                                      |
 
 Success responses use **200 OK** or **201 Created** (for create endpoints). Some 200 responses
@@ -2871,6 +2940,7 @@ numbers use the form **MAJOR.MINOR.PATCH**:
 
 | Version | Date       | Description                                                                                                                                                                                                                                                                                                                                                                                                                            |
 |---------|------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 1.8.0   | 2026-12-11 | Added §5.10 wallet deposit routes under `/votes/{voteId}/deposit`, whose two reads have their own limit of 30 per minute per user (§6). The go-live deposit check (§5.1, §5.2) now applies to every vote that requires a deposit, checks the deposit address and amount, 10 confirmations, the vote's deposit code and its slot window, and returns a `code`; without `INSTANCE_ID` it answers `503`. Clarified that a withdrawn proposal keeps its hash used. `GET /health` adds `depositCosignerKeyHash`. Vote responses add `depositOptions.depositCode`, `invalidBefore`, `invalidHereafter`, `invalidBeforeTime`, `invalidHereafterTime` and `goLiveEndDate`, and a draft on a vote that requires a deposit can go live late, as it was last saved, for the vote's `depositOptions.lateGoLiveMinutes` (§5.2). Each `confirmedDeposits` entry of the deposit state lists `draftProposalIds`. |
 | 1.7.0   | 2026-11-27 | `GET /health` adds `walletSigner`, `proposalSignerTypes` and `maintenanceMessage`. `POST` and `PUT /session` document `403` for a sign type the instance does not allow and for `scriptAddress` while multisig is off; `signType` accepts `pool`, and with `scriptAddress` it names the cosigner's key (`addr`, `stake` or `drep`). `POST`, `PUT` and `DELETE /proposals` and the proposer path of `PUT /proposals/{proposalId}/withdraw` document `403` for a sign type outside `proposalSignerTypes` and for any multisig session. |
 | 1.6.0   | 2026-10-23 | Added §3.10 `GET /health/live` (liveness) and reworked `GET /health` into an anonymous readiness probe: `200` or `503` with only `status`, `network` and `networkId`. The former `GET /health` fields (environment, memory, release, frontend version, database block) are removed, and `GET /health/health` and `GET /health/db` now answer `404`. |
 | 1.5.0   | 2026-10-23 | Added §3.9 `GET /version`: public build identity (`name`, `version`, `gitSha`, `buildTime`), served outside `/api` and answered while the database is down. |

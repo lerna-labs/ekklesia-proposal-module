@@ -5,9 +5,9 @@
 | Field              | Detail                                                                                                  |
 |--------------------|---------------------------------------------------------------------------------------------------------|
 | **Document Title** | Vote Schema – Field Reference                                                                           |
-| **Version**        | 0.2.0                                                                                                   |
+| **Version**        | 0.3.0                                                                                                   |
 | **Created**        | February 18, 2026                                                                                       |
-| **Last Revised**   | July 23, 2026                                                                                       |
+| **Last Revised**   | December 11, 2026                                                                                       |
 | **Companion Doc**  | [System Architecture Specification](system-architecture.md) · [API Specification](api-specification.md) |
 | **Prepared By**    | Adam Dean · <adam@crypto2099.io>, Mad Orkestra · <mad@madorkestra.com>                                  |
 | **Status**         | Draft                                                                                                   |
@@ -30,7 +30,7 @@ Implementation: [../schema/Vote.js](../schema/Vote.js).
 | Slug              | `slug`                   | Yes      | String          | URL-friendly identifier; used in `GET /api/v0/votes/:slug` and frontend routes (e.g. `/votes/{slug}`). Must be unique; exact match in list filter.                              |
 | Admins            | `admins`                 | Yes      | Array of String | Bech32 addresses (stake/DRep/pool) of users who can administer this vote (e.g. withdraw proposals, manage comments). Used for `GET /session` `adminVoteIds` and access control. |
 | Submission start  | `submissionStartDate`    | Yes      | Date            | ISO 8601. Live proposals can be submitted from this instant onward (draft create/edit may still be allowed earlier; see API).                                                      |
-| Submission end    | `submissionEndDate`      | Yes      | Date            | ISO 8601. No draft create/update and no new live submits after this date.                                                                                                        |
+| Submission end    | `submissionEndDate`      | Yes      | Date            | ISO 8601. No draft create/update and no new live submits after this date, except that a draft created by this date on a vote that requires a deposit can still go live for `depositOptions.lateGoLiveMinutes` after it, up to and including the vote API's `depositOptions.goLiveEndDate`, as it was last saved, if its deposit passes the go-live check. |
 | Feedback start    | `feedbackStartDate`      | Yes      | Date            | ISO 8601. Start of feedback (e.g. comments on live proposals).                                                                                                        |
 | Feedback end      | `feedbackEndDate`        | Yes      | Date            | ISO 8601. End of feedback period (e.g. comments).                                                                                                                      |
 | Review start      | `reviewStartDate`        | Yes      | Date            | ISO 8601. Start of review period.                                                                                                                                               |
@@ -48,6 +48,12 @@ Implementation: [../schema/Vote.js](../schema/Vote.js).
 | Deposit options | `depositOptions.treasuryDonation` | Yes | Number | Mint donation amount in lovelace. |
 | — | `depositOptions.depositAddress` | No | String | Bech32 deposit address, or empty for no deposit. |
 | — | `depositOptions.depositAmount` | Yes | Number | Min deposit in lovelace (0 = none). |
+| — | `depositOptions.walletPathEnabled` | No | Boolean | Offers the wallet deposit for this vote when the instance allows it and a co-signing key is loaded. Default `false`. |
+| — | `depositOptions.lateGoLiveMinutes` | No | Number | Minutes after `submissionEndDate` in which a saved draft can still go live (see Submission end). A whole number from 0 to 1440; any other value, a string included, is refused. 0 means no late go-live. Default `30`, which a vote stored without the field also uses. No effect on a vote that requires no deposit. |
+| — | `depositOptions.messageLines` | No | String[] | Lines of the wallet deposit transaction's label 674 message, before the deposit code. Each at most 64 bytes of UTF-8 (CIP-20); a longer line is refused. |
+| — | `depositOptions.acknowledgement.version` | No | String | Version identifier of the acknowledgement, a free string. |
+| — | `depositOptions.acknowledgement.text` | No | String | Acknowledgement text; `{depositAddress}` and, in ada, `{treasuryDonation}`, `{depositAmount}` and `{feeCap}` are filled in when served. |
+| — | `depositOptions.acknowledgement.checkboxLabel` | No | String | Checkbox label shown with the text; the same placeholders apply. |
 | Form | `form` | Yes | String | Frontend form folder name (e.g. `budget2026`, `cc-vote2026`). |
 | Comments enabled | `commentsEnabled` | Yes | Boolean | Default `true`. |
 | Sort options | `sortOptions` | No | Array | Optional; defaults to title / commentCount / submittedAt / updatedAt. |
@@ -123,6 +129,7 @@ numbers use the form **MAJOR.MINOR.PATCH**:
 
 | Version | Date       | Description                                                                    |
 |---------|------------|--------------------------------------------------------------------------------|
+| 0.3.0   | 2026-12-11 | Document `depositOptions.walletPathEnabled`, `lateGoLiveMinutes`, `messageLines` and `acknowledgement`. The vote API also serves `depositOptions.depositCode`, `invalidBefore`, `invalidHereafter`, `invalidBeforeTime`, `invalidHereafterTime` and `goLiveEndDate`, computed when served and not stored. |
 | 0.2.0   | 2026-07-23 | Document `excludeScript`, `listProjectionScript`, `notificationDispatch`, results URLs/dates, `depositOptions`, `form`, filter/sort/search options. |
 | 0.1.4   | 2026-04-14 | Document `votingStartDate` / `votingEndDate`; align window notes with API (drafts, feedback, review, admin withdraw) |
 | 0.1.3   | 2026-02-20 | Update missing `validationScript` and `votingUrl` from schema                  |

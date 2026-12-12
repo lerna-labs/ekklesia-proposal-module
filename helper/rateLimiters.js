@@ -134,6 +134,25 @@ export const authenticatedWriteLimiter = rateLimit({
 });
 
 /**
+ * Rate limiter for the deposit read routes (the deposit state and the deposit intent list).
+ * 30 requests per minute per authenticated user, counted apart from authenticatedWriteLimiter.
+ * Must run after isAuthenticated so req.userId is set.
+ */
+export const depositReadLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 30,
+  skip: skipIfDisabled,
+  // Use express-rate-limit helper for IPv6-safe IP fallback keying.
+  keyGenerator: (req) => req.userId?.toString() ?? ipKeyGenerator(req.ip),
+  message: {
+    status: "error",
+    message: "Too many requests. Please try again later.",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/**
  * Rate limiter for comment create/update writes.
  * 5 requests per minute per authenticated user.
  */

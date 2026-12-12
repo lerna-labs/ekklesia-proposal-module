@@ -26,6 +26,7 @@ import { verifyDeposit } from "@lerna-labs/ekklesia-helpers/cardano";
 import {
   getDraftOnlySubmissionBlockMessage,
   getLiveSubmissionWindowBlockMessage,
+  isInLateGoLivePeriod,
 } from "../../../helper/voteWindows.js";
 import {
   sendProposalWithdrawnNotification,
@@ -38,6 +39,20 @@ import {
   alertTreasuryProviderAuthFailure,
 } from "../../../helper/mapTreasuryProviderError.js";
 import { isDuplicateKeyError } from "../../../helper/mongoErrors.js";
+import { getDepositSettings } from "../../../deposit/settings.js";
+import {
+  depositPaymentOf,
+  requiresDeposit,
+  voteDepositCodeOf,
+  voteWindowOf,
+} from "../../../deposit/voteDeposit.js";
+
+/** Minimum confirmations a deposit transaction needs before a proposal can go live with it. */
+const DEPOSIT_MIN_CONFIRMATIONS = 10;
+
+/** Client-facing message when the instance cannot check deposits at all. */
+const DEPOSITS_UNAVAILABLE_MESSAGE =
+  "This service is not yet set up to check transactions, so the proposal cannot go live for now. Contact the service's operator.";
 
 /** Build error tree for metaData.treasuryDonationTxHash (matches Zod treeifyError shape for frontend). */
 function treasuryTxHashErrorTree(message) {
@@ -52,7 +67,8 @@ function treasuryTxHashErrorTree(message) {
   };
 }
 
-const TREASURY_TX_HASH_ALREADY_USED = "This transaction hash is already used by another proposal";
+const TREASURY_TX_HASH_ALREADY_USED =
+  "This transaction hash is already used by another proposal. Enter the hash of a different transaction.";
 
 /** True when Mongo rejected a write for the treasury-donation unique index (#418). */
 function isTreasuryTxHashDuplicateKeyError(error) {
@@ -68,6 +84,7 @@ function isTreasuryTxHashDuplicateKeyError(error) {
 function sendTreasuryTxHashAlreadyUsed(res) {
   return res.status(400).json({
     status: "error",
+    code: "DEPOSIT_HASH_USED",
     message: "Validation failed",
     errors: treasuryTxHashErrorTree(TREASURY_TX_HASH_ALREADY_USED),
   });
@@ -93,19 +110,22 @@ function normalizeCcColdCredentialHash(value) {
     .toLowerCase();
 }
 
-function requiresTreasuryDonationValidation(voteDoc) {
-  const amount = Number(voteDoc?.depositOptions?.treasuryDonation);
-  return Number.isFinite(amount) && amount > 0;
-}
-
 /**
  * Respond for a failed treasury tx-hash validation: 503 when verification was
- * impossible (provider outage/throttle), else 400 for a genuine mismatch.
+ * impossible (instance configuration, or provider outage/throttle), else 400 for a
+ * genuine mismatch. Every response carries a stable `code`.
  * Never forwards provider error text to the client.
  * @param {import("express").Response} res
- * @param {{ unavailable?: boolean, retryAfterSeconds?: number, error?: string }} validationResult
+ * @param {{ unavailable?: boolean, configuration?: boolean, code?: string, retryAfterSeconds?: number, error?: string }} validationResult
  */
 function sendTreasuryValidationFailure(res, validationResult) {
+  if (validationResult.unavailable && validationResult.configuration) {
+    return res.status(503).json({
+      status: "error",
+      code: validationResult.code,
+      message: DEPOSITS_UNAVAILABLE_MESSAGE,
+    });
+  }
   if (validationResult.unavailable) {
     if (
       validationResult.retryAfterSeconds != null &&
@@ -115,25 +135,31 @@ function sendTreasuryValidationFailure(res, validationResult) {
     }
     return res.status(503).json({
       status: "error",
+      code: "PROVIDER_UNAVAILABLE",
       message: TREASURY_VERIFY_UNAVAILABLE_MESSAGE,
     });
   }
   return res.status(400).json({
     status: "error",
+    code: validationResult.code ?? "DEPOSIT_NOT_VERIFIED",
     message: "Validation failed",
     errors: treasuryTxHashErrorTree(validationResult.error),
   });
 }
 
 /**
- * Validate treasury donation tx hash: normalize, check uniqueness across proposals, call verifyDeposit.
+ * Validate a deposit tx hash: normalize, check uniqueness across proposals, then call verifyDeposit
+ * with every part of the deposit the vote requires (treasury donation, payment to the deposit
+ * address), 10 confirmations, the vote's deposit code as the last message line, and the vote's
+ * slot window. Pasted hashes and hashes from the wallet path are checked the same way.
  * @param {string} txHash - Raw tx hash from metaData.treasuryDonationTxHash
  * @param {string} proposerId - Proposer stake address
- * @param {import("mongoose").LeanDocument} voteDoc - Vote document (lean) with depositOptions.treasuryDonation
+ * @param {import("mongoose").LeanDocument} voteDoc - Vote document (lean) with depositOptions
  * @param {{ excludeProposalIds?: import("mongoose").Types.ObjectId[] }} [options] - On PUT, exclude current proposal + versions
  * @returns {Promise<
  *   | { ok: true, normalizedHash: string }
- *   | { ok: false, error: string }
+ *   | { ok: false, error: string, code: string }
+ *   | { ok: false, unavailable: true, configuration: true, code: "INSTANCE_ID_NOT_SET" | "NETWORK_NOT_SET" }
  *   | { ok: false, unavailable: true, retryAfterSeconds?: number, alert?: "auth" }
  * >}
  */
@@ -142,12 +168,31 @@ async function validateProposalTreasuryTxHash(txHash, proposerId, voteDoc, optio
     .trim()
     .toLowerCase();
   if (!normalizedHash) {
-    return { ok: false, error: "Treasury donation verification hash is required to submit" };
+    return {
+      ok: false,
+      error: "This vote requires a transaction. Enter its transaction hash to submit the proposal.",
+      code: "DEPOSIT_HASH_REQUIRED",
+    };
   }
   const excludeProposalIds = options.excludeProposalIds ?? [];
   const treasuryDonation = voteDoc?.depositOptions?.treasuryDonation;
   if (treasuryDonation == null) {
-    return { ok: false, error: "Vote has no treasury donation configured" };
+    return {
+      ok: false,
+      error:
+        "This vote's transaction settings are incomplete, so the proposal cannot go live. Contact the vote's administrators.",
+      code: "DEPOSIT_NOT_VERIFIED",
+    };
+  }
+  // Without the instance id there is no deposit code to check, and the deposit is never passed.
+  const depositSettings = getDepositSettings();
+  const depositCode = voteDepositCodeOf(voteDoc, depositSettings.instanceId);
+  const { invalidBefore, invalidHereafter } = voteWindowOf(voteDoc, depositSettings.network);
+  if (!depositCode) {
+    return { ok: false, unavailable: true, configuration: true, code: "INSTANCE_ID_NOT_SET" };
+  }
+  if (invalidBefore === null || invalidHereafter === null) {
+    return { ok: false, unavailable: true, configuration: true, code: "NETWORK_NOT_SET" };
   }
 
   // Uniqueness: same hash not allowed on another non-draft proposal (case-insensitive).
@@ -161,14 +206,25 @@ async function validateProposalTreasuryTxHash(txHash, proposerId, voteDoc, optio
     .lean()
     .exec();
   if (existing) {
-    return { ok: false, error: TREASURY_TX_HASH_ALREADY_USED };
+    return { ok: false, error: TREASURY_TX_HASH_ALREADY_USED, code: "DEPOSIT_HASH_USED" };
+  }
+
+  const depositCheck = {
+    minConfirmations: DEPOSIT_MIN_CONFIRMATIONS,
+    depositCode,
+    invalidBefore,
+    invalidHereafter,
+  };
+  if (Number(treasuryDonation) > 0) depositCheck.treasuryDonation = treasuryDonation;
+  const payment = depositPaymentOf(voteDoc);
+  if (payment) {
+    depositCheck.depositAddress = payment.address;
+    depositCheck.depositAmount = payment.amount;
   }
 
   let result;
   try {
-    result = await verifyDeposit(normalizedHash, proposerId, {
-      treasuryDonation,
-    });
+    result = await verifyDeposit(normalizedHash, proposerId, depositCheck);
   } catch (err) {
     const unavailable = mapTreasuryProviderError(err);
     if (unavailable) {
@@ -180,9 +236,88 @@ async function validateProposalTreasuryTxHash(txHash, proposerId, voteDoc, optio
     throw err;
   }
   if (result !== true) {
-    return { ok: false, error: result?.error ?? "Transaction verification failed" };
+    return {
+      ok: false,
+      error:
+        result?.error ??
+        "The transaction could not be verified. Check the transaction hash and try again.",
+      code: result?.code ?? "DEPOSIT_NOT_VERIFIED",
+    };
   }
   return { ok: true, normalizedHash };
+}
+
+/**
+ * The deposit check every path that takes a proposal to `live` runs. When the vote requires a
+ * deposit (a treasury donation, a payment to an address, or both), the proposal's
+ * `metaData.treasuryDonationTxHash` is required and checked by validateProposalTreasuryTxHash.
+ * A vote that requires no deposit passes with no hash check.
+ * @param {import("mongoose").LeanDocument} voteDoc - The vote the proposal goes live on
+ * @param {Record<string, unknown>|undefined} metaData - The validated request metaData
+ * @param {string} proposerId - Proposer stake address
+ * @param {{ excludeProposalIds?: import("mongoose").Types.ObjectId[] }} [options] - On PUT, exclude current proposal + versions
+ * @returns validateProposalTreasuryTxHash's result, or `{ ok: true, normalizedHash: null }` when the vote requires no deposit
+ */
+async function checkGoLiveDeposit(voteDoc, metaData, proposerId, options = {}) {
+  if (!requiresDeposit(voteDoc)) return { ok: true, normalizedHash: null };
+  return validateProposalTreasuryTxHash(
+    metaData?.treasuryDonationTxHash,
+    proposerId,
+    voteDoc,
+    options,
+  );
+}
+
+/**
+ * Whether a stored draft may go live after its vote's submission period: the vote requires a
+ * deposit, the draft was created on this vote no later than `submissionEndDate`, it stays on this
+ * vote, and the late go-live period has not ended. checkGoLiveDeposit still runs as on any go-live.
+ * @param {{ voteId?: unknown, createdAt?: Date }} draft - The stored draft
+ * @param {string} requestVoteId - The request's `voteId`
+ * @param {import("mongoose").LeanDocument} voteDoc - The vote of `requestVoteId`
+ * @param {Date} now
+ * @returns {boolean}
+ */
+function mayGoLiveLate(draft, requestVoteId, voteDoc, now) {
+  if (!requiresDeposit(voteDoc)) return false;
+  if (String(draft.voteId) !== String(requestVoteId)) return false;
+  if (!draft.createdAt || new Date(draft.createdAt) > new Date(voteDoc.submissionEndDate)) {
+    return false;
+  }
+  return isInLateGoLivePeriod(voteDoc, now);
+}
+
+/** The `metaData` fields a late go-live takes from the request; the rest comes from the draft. */
+const LATE_GO_LIVE_REQUEST_FIELDS = [
+  "treasuryDonationTxHash",
+  "treasuryDonationConfirmed",
+  "legalDeclarations",
+];
+
+/**
+ * The body a late go-live is validated and stored with: the stored draft's title, summary and
+ * metaData, with each field in LATE_GO_LIVE_REQUEST_FIELDS taken from the request when the request
+ * carries a value for it (not null, and not a blank string). Nothing else from the request is used.
+ * @param {import("mongoose").Document} draft - The stored draft
+ * @param {string} voteId - The request's `voteId`, equal to the draft's
+ * @param {Record<string, unknown>|undefined} requestMetaData - The request's metaData as sent
+ * @returns {{ voteId: string, status: "live", title?: string, summary?: string, metaData: object }}
+ */
+function lateGoLiveBody(draft, voteId, requestMetaData) {
+  const stored = draft.toObject();
+  const metaData = { ...(stored.metaData ?? {}) };
+  for (const field of LATE_GO_LIVE_REQUEST_FIELDS) {
+    const value = requestMetaData?.[field];
+    if (value == null || (typeof value === "string" && !value.trim())) continue;
+    metaData[field] = value;
+  }
+  return {
+    voteId: String(voteId),
+    status: "live",
+    title: stored.title,
+    summary: stored.summary,
+    metaData,
+  };
 }
 
 /**
@@ -325,27 +460,14 @@ router.post("/", preAuthLimiter, isAuthenticated, authenticatedWriteLimiter, asy
       );
     }
 
-    if (status === "live" && requiresTreasuryDonationValidation(voteDoc)) {
-      const txHash = metaData?.treasuryDonationTxHash;
-      if ((txHash ?? "").toString().trim() === "") {
-        return res.status(400).json({
-          status: "error",
-          message: "Validation failed",
-          errors: treasuryTxHashErrorTree(
-            "Treasury donation verification hash is required to submit",
-          ),
-        });
-      }
-      const validationResult = await validateProposalTreasuryTxHash(
-        txHash,
-        proposerId,
-        voteDoc,
-        {},
-      );
+    if (status === "live") {
+      const validationResult = await checkGoLiveDeposit(voteDoc, metaData, proposerId);
       if (!validationResult.ok) {
         return sendTreasuryValidationFailure(res, validationResult);
       }
-      sanitizedMetaData.treasuryDonationTxHash = validationResult.normalizedHash;
+      if (validationResult.normalizedHash) {
+        sanitizedMetaData.treasuryDonationTxHash = validationResult.normalizedHash;
+      }
     }
 
     if (status === "live" && voteDoc.validationScript === "cc-vote2026/validationScript.js") {
@@ -651,14 +773,14 @@ router.delete(
 /**
  * @route PUT /api/v0/proposals/:proposalId
  * @description Update a proposal (same body as POST). Only the proposer can update.
- * Archived proposals are read-only and cannot be updated (400). When the proposal is currently live:
+ * Archived and withdrawn proposals are read-only and cannot be updated (400). When the proposal is currently live:
  * status is immutable (400 if body tries to change it); updates are locked after the vote's
  * reviewEndDate (400); the current version is archived (new doc with status "archived") and
  * a reference is appended to versions via an optimistic version CAS (`findOneAndUpdate`) before
  * applying the update (409 on concurrent conflict).
  * @access Private (proposer only)
  * @returns {Object} 200 - Updated proposal (with versions array when previous version was archived)
- * @returns {Object} 400 - Invalid proposalId; validation error; archived (read-only); status change when live; or locked after reviewEndDate
+ * @returns {Object} 400 - Invalid proposalId; validation error; archived or withdrawn (read-only); status change when live; or locked after reviewEndDate
  * @returns {Object} 403 - Not the proposer, or sign-in type not in PROPOSAL_SIGNER_TYPES
  * @returns {Object} 404 - Proposal not found
  * @returns {Object} 409 - Live proposal was modified concurrently (optimistic lock conflict); retry
@@ -719,34 +841,39 @@ router.put(
         }
       }
 
-      // Draft → live (and other live submits): enforce at most one live proposal per cold credential on this vote.
-      let coldCredentialHashDuplicate = false;
-      if (
-        req.body?.status === "live" &&
-        voteDoc.validationScript === "cc-vote2026/validationScript.js"
-      ) {
-        const voteIdForCcColdDup =
-          rawBodyVoteId &&
-          mongoose.Types.ObjectId.isValid(rawBodyVoteId) &&
-          String(rawBodyVoteId).length === 24
-            ? String(rawBodyVoteId)
-            : String(proposal.voteId);
-        const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
-        coldCredentialHashDuplicate = await isDuplicateCcColdCredentialHash(
-          req.body?.metaData?.coldCredentialHash,
-          voteIdForCcColdDup,
-          { excludeProposalIds },
-        );
-      }
+      /** Runs the vote's validation script on `body` (the request's, or a late go-live's). */
+      const validateBody = async (body) => {
+        // Draft → live (and other live submits): enforce at most one live proposal per cold credential on this vote.
+        let coldCredentialHashDuplicate = false;
+        if (
+          body?.status === "live" &&
+          voteDoc.validationScript === "cc-vote2026/validationScript.js"
+        ) {
+          const voteIdForCcColdDup =
+            rawBodyVoteId &&
+            mongoose.Types.ObjectId.isValid(rawBodyVoteId) &&
+            String(rawBodyVoteId).length === 24
+              ? String(rawBodyVoteId)
+              : String(proposal.voteId);
+          const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
+          coldCredentialHashDuplicate = await isDuplicateCcColdCredentialHash(
+            body?.metaData?.coldCredentialHash,
+            voteIdForCcColdDup,
+            { excludeProposalIds },
+          );
+        }
 
-      validation = script.validate(req.body, {
-        existingProposal: {
-          status: proposal.status,
-          metaData: proposal.metaData ?? {},
-        },
-        voteDepositOptions: voteDepositOptionsForValidation,
-        coldCredentialHashDuplicate,
-      });
+        return script.validate(body, {
+          existingProposal: {
+            status: proposal.status,
+            metaData: proposal.metaData ?? {},
+          },
+          voteDepositOptions: voteDepositOptionsForValidation,
+          coldCredentialHashDuplicate,
+        });
+      };
+
+      validation = await validateBody(req.body);
 
       if (!validation.success) {
         const errorTree = z.treeifyError(validation.error);
@@ -773,7 +900,16 @@ router.put(
         });
       }
 
-      const { voteId, title, summary, status, metaData } = validation.data;
+      // Withdrawn proposals are read-only
+      if (proposal.status === "withdrawnByProposer" || proposal.status === "withdrawnByAdmin") {
+        return res.status(400).json({
+          status: "error",
+          message: "Withdrawn proposals cannot be updated.",
+        });
+      }
+
+      const { voteId, status } = validation.data;
+      let { title, summary, metaData } = validation.data;
       const targetVoteDoc = await Vote.findById(voteId).lean();
       if (!targetVoteDoc) {
         return res.status(400).json({
@@ -783,6 +919,7 @@ router.put(
       }
 
       const nowPut = new Date();
+      let lateGoLive = false;
       if (proposal.status === "draft") {
         if (status === "draft") {
           const draftMsg = getDraftOnlySubmissionBlockMessage(targetVoteDoc, nowPut);
@@ -792,9 +929,25 @@ router.put(
         } else if (status === "live") {
           const liveMsg = getLiveSubmissionWindowBlockMessage(targetVoteDoc, nowPut);
           if (liveMsg) {
-            return res.status(400).json({ status: "error", message: liveMsg });
+            if (!mayGoLiveLate(proposal, voteId, targetVoteDoc, nowPut)) {
+              return res.status(400).json({ status: "error", message: liveMsg });
+            }
+            lateGoLive = true;
           }
         }
+      }
+
+      // After submissionEndDate the stored draft goes live, with LATE_GO_LIVE_REQUEST_FIELDS from the request.
+      if (lateGoLive) {
+        const stored = await validateBody(lateGoLiveBody(proposal, voteId, req.body?.metaData));
+        if (!stored.success) {
+          return res.status(400).json({
+            status: "error",
+            message: "Validation failed",
+            errors: z.treeifyError(stored.error),
+          });
+        }
+        ({ title, summary, metaData } = stored.data);
       }
 
       const previousStatus = proposal.status;
@@ -831,29 +984,18 @@ router.put(
       if (proposal.status === "live") {
         sanitizedMetaData.treasuryDonationTxHash =
           proposal.metaData?.treasuryDonationTxHash ?? sanitizedMetaData.treasuryDonationTxHash;
-      } else if (status === "live" && requiresTreasuryDonationValidation(targetVoteDoc)) {
-        const txHash = metaData?.treasuryDonationTxHash;
-        if ((txHash ?? "").toString().trim() === "") {
-          return res.status(400).json({
-            status: "error",
-            message: "Validation failed",
-            errors: treasuryTxHashErrorTree(
-              "Treasury donation verification hash is required to submit",
-            ),
-          });
-        }
+      } else if (status === "live") {
         const excludeProposalIds = [proposal._id, ...(proposal.versions ?? []).map((v) => v._id)];
-        const validationResult = await validateProposalTreasuryTxHash(
-          txHash,
-          // Requester identity is already resolved by isAuthenticated -> req.userId.
-          userId,
-          targetVoteDoc,
-          { excludeProposalIds },
-        );
+        // Requester identity is already resolved by isAuthenticated -> req.userId.
+        const validationResult = await checkGoLiveDeposit(targetVoteDoc, metaData, userId, {
+          excludeProposalIds,
+        });
         if (!validationResult.ok) {
           return sendTreasuryValidationFailure(res, validationResult);
         }
-        sanitizedMetaData.treasuryDonationTxHash = validationResult.normalizedHash;
+        if (validationResult.normalizedHash) {
+          sanitizedMetaData.treasuryDonationTxHash = validationResult.normalizedHash;
+        }
       }
 
       if (
@@ -1541,3 +1683,11 @@ router.get(
 );
 
 export default router;
+
+// The go-live deposit check and its responses, for deposit/tests/golive.test.js.
+export {
+  checkGoLiveDeposit,
+  lateGoLiveBody,
+  validateProposalTreasuryTxHash,
+  sendTreasuryValidationFailure,
+};

@@ -5,9 +5,9 @@
 | Field              | Detail                                                                                                  |
 |--------------------|---------------------------------------------------------------------------------------------------------|
 | **Document Title** | Proposal Flow – Draft, Save, and Submit                                                                 |
-| **Version**        | 0.1.6                                                                                                   |
+| **Version**        | 0.2.0                                                                                                   |
 | **Created**        | February 18, 2026                                                                                       |
-| **Last Revised**   | July 23, 2026                                                                                           |
+| **Last Revised**   | December 11, 2026                                                                                       |
 | **Companion Doc**  | [System Architecture Specification](system-architecture.md) · [API Specification](api-specification.md) |
 | **Prepared By**    | Adam Dean · <adam@crypto2099.io>, Mad Orkestra · <mad@madorkestra.com>                                  |
 | **Status**         | Draft                                                                                                   |
@@ -38,7 +38,10 @@ flowchart TD
     B -- Yes / live --> G{now before submissionStartDate?}
     G -- Yes --> H[400 Bad Request Submission window not yet open]
     G -- No --> I{now after submissionEndDate?}
-    I -- Yes --> J[400 Bad Request Submission deadline passed]
+    I -- Yes --> P{Late go-live? see §4}
+    P -- No --> J[400 Bad Request Submission deadline passed]
+    P -- Yes --> Q[Saved draft with the request's deposit hash and confirmations]
+    Q --> K
     I -- No --> K{All required fields present?}
     K -- No --> L[400 Bad Request Validation failed]
     K -- Yes --> M{All 4 legal declarations = true?}
@@ -68,8 +71,8 @@ flowchart TD
     DRAFT -->|Delete<br />proposer only| DEL([Deleted])
 
     DRAFT --> SUB{Submit?}
-    SUB -->|Fails validation<br />or outside window| DRAFT
-    SUB -->|Passes full validation<br />within submission window| LIVE[live]
+    SUB -->|Fails validation<br />or outside window<br />without late go-live| DRAFT
+    SUB -->|Passes full validation<br />within submission window<br />or late go-live| LIVE[live]
 
     LIVE -->|Update<br />current version archived| ARCHIVED[archived]
     ARCHIVED -->|New version published| LIVE
@@ -142,7 +145,7 @@ sequenceDiagram
 - **Validation:** **Full validation** applies:
   - All required fields per [proposal-schema-description.md](proposal-schema-description.md) and API spec.
   - **Legal declarations** required and all four checkboxes must be `true` (see [api-specification.md §5.1](api-specification.md#51-post-proposals)).
-  - Current time must be within the vote’s **submission window** (`submissionStartDate` ≤ now ≤ `submissionEndDate`).
+  - Current time must be within the vote’s **submission window** (`submissionStartDate` ≤ now ≤ `submissionEndDate`), or in the vote’s late go-live period for a saved draft (see [§4](#4-submission-window-vote-dates)).
 - **Result:** If validation passes, proposal becomes `live`. If validation fails, API returns `400 Bad Request` with an error message; proposal remains `draft`.
 
 ```mermaid
@@ -160,7 +163,7 @@ sequenceDiagram
     else Client-side validation passes
         Frontend->>Backend: PUT /proposals/{id}<br/>{ status: "live", legalDeclarations, ...full data }
         Backend->>Backend: Verify proposer owns proposal
-        Backend->>Backend: Check submissionStartDate ≤ now ≤ submissionEndDate
+        Backend->>Backend: Check submissionStartDate ≤ now ≤ submissionEndDate<br/>or late go-live (§4)
         Backend->>Backend: Full schema validation
         Backend->>Backend: Check all 4 legal declarations = true
 
@@ -296,7 +299,8 @@ sequenceDiagram
 ## 4. Submission window (vote dates)
 
 - **Draft create/update:** Allowed while current time is **before** the vote’s `submissionEndDate`. No requirement for `submissionStartDate`.
-- **Submit (draft → live):** Current time must be **between** `submissionStartDate` and `submissionEndDate` (inclusive). Requests outside this window receive `400 Bad Request` with a message about the submission window (see [api-specification.md §5.1](api-specification.md#51-post-proposals)).
+- **Submit (draft → live):** Current time must be **between** `submissionStartDate` and `submissionEndDate` (inclusive), apart from late go-live below. Other requests outside this window receive `400 Bad Request` with a message about the submission window (see [api-specification.md §5.1](api-specification.md#51-post-proposals)).
+- **Late go-live:** On a vote that requires a deposit, a draft created no later than `submissionEndDate` can still be submitted with `PUT /proposals/{proposalId}` after `submissionEndDate`, for the vote’s `depositOptions.lateGoLiveMinutes` (30 minutes by default). It goes live as it was last saved: the request’s title, summary and `metaData` are not applied, apart from `metaData.treasuryDonationTxHash`, `metaData.treasuryDonationConfirmed` and `metaData.legalDeclarations`. The conditions are in [api-specification.md §5.2](api-specification.md#52-put-proposalsproposalid).
 
 ---
 
@@ -361,6 +365,7 @@ numbers use the form **MAJOR.MINOR.PATCH**:
 
 | Version | Date       | Description                                                                                                                                                                   |
 |---------|------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 0.2.0   | 2026-12-11 | Late go-live: on a vote that requires a deposit, a saved draft can go live after `submissionEndDate` for the vote's `depositOptions.lateGoLiveMinutes`, as it was last saved (§1, §2, §3.3, §4). |
 | 0.1.6   | 2026-07-23 | Live update flow: optimistic version CAS; concurrent conflict returns 409 (F-006). Align withdraw windows with code (proposer ≤ reviewEndDate; admin before votingStartDate). |
 | 0.1.5   | 2026-07-23 | Align draft delete success with API: `200 OK` JSON instead of `204 No Content` (F-027).                                                                                         |
 | 0.1.4   | 2026-02-20 | Terminology change, modify references to "Budgets" to be "Votes"                                                                                                              |

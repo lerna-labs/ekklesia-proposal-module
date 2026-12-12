@@ -13,8 +13,26 @@ challenge with their Cardano wallet (Ed25519/CIP-30 signatures).
 Requires **Node.js 24.5+**.
 
 1. Copy `.env.example` to `.env` and fill in required variables
-2. `npm install`
-3. `npm start`
+2. Set `INSTANCE_ID` to a new UUID (for example from `node -e "console.log(crypto.randomUUID())"`). It identifies the instance in every vote's deposit code. Set it once, before the first deposit, and never change it: changing it stops every earlier deposit verifying. While it is unset or not a UUID, a proposal cannot go live on any vote that requires a deposit; the deposit check answers 503 with `INSTANCE_ID_NOT_SET`. Votes that require no deposit are not affected.
+3. `npm install`
+4. Create the deposit intent indexes in the deployment's database: `node __scripts/admin/ensure-deposit-intent-index.mjs` from the repository root. It reads the database settings from `.env`, overridden by `.env.production` when that file exists. When the one-live-intent index is missing, the server still starts, logs an error naming this script, and keeps the wallet deposit path off until the index exists; it needs no restart after the script has run.
+5. `npm start`
+
+### Deposits at go-live
+
+A vote requires a deposit when its `depositOptions` set a treasury donation, a payment of `depositAmount` to `depositAddress`, or both. A proposal on such a vote goes live only with the hash of one transaction that pays each amount the vote sets, has at least 10 confirmations, carries the vote's deposit code as the last line of its label 674 message, and sits in a block whose slot is at or above `invalidBefore` and at or below `invalidHereafter`. The vote API serves the deposit code, the two slots and the UTC time at which each slot begins (`invalidBeforeTime` and `invalidHereafterTime`) in `depositOptions`. The same check applies to a pasted hash and to a hash from a wallet deposit. It needs `NETWORK_NAME` to be `mainnet`, `preprod` or `preview` and to agree with `NETWORK_ID`; otherwise it answers 503 with `NETWORK_NOT_SET`.
+
+After `submissionEndDate`, a draft on a vote that requires a deposit can still go live for the vote's `depositOptions.lateGoLiveMinutes` (30 minutes by default, 0 for none), up to and including the time the vote API serves as `depositOptions.goLiveEndDate`, so that a deposit made near the end of the window can reach its 10 confirmations. This applies only to a draft created on that vote no later than `submissionEndDate` whose request keeps it on that vote, and its deposit passes the same check. The draft goes live as it was last saved: the request's title, summary and `metaData` are not applied, apart from `metaData.treasuryDonationTxHash`, `metaData.treasuryDonationConfirmed` and `metaData.legalDeclarations`, each of which replaces the saved value when the request carries one, and the result has to pass the vote's validation. Saving a draft, creating a proposal and taking any other draft live are refused after `submissionEndDate`, so a proposer has to save a draft before the submission window ends.
+
+### Wallet deposits (optional)
+
+A vote whose `depositOptions.walletPathEnabled` is `true` lets a proposer pay its deposit from a CIP-30 wallet. The backend builds the transaction, checks the wallet's signatures, co-signs and submits it. To offer it:
+
+1. Generate a co-signing key with `cardano-cli address key-gen`, keep the signing key file with mode 600, and set `DEPOSIT_COSIGNER_KEY_FILE` to its path. Use one key per instance and network, only for co-signing deposits: it never appears in an address and never holds funds.
+2. Make sure the deposit intent indexes exist (Getting Started, step 4).
+3. To replace the key, move the old path to `DEPOSIT_COSIGNER_RETIRED_KEY_FILES` and set the new one. The server logs at start how many live intents each retired key still has; remove a retired key once it has none.
+
+`DEPOSIT_WALLET_PATH_DISABLED=true` turns the wallet path off for every vote without a release. Proposers can always enter the hash of a deposit transaction made another way.
 
 ### Frontend
 
@@ -53,10 +71,12 @@ components and deployment.
 ## Testing and checks
 
 ```bash
-npm test            # runs test:guards, test:mailer, and test:helper
+npm test            # runs test:guards, test:mailer, test:helper, and test:deposit
 npm run lint
 npm run format:check
 ```
+
+The deposit tests in `deposit/tests/` need a MongoDB they can create and drop databases in, named by `TEST_MONGODB_URI` (for example `mongodb://127.0.0.1:27017`); without it they are skipped. CI runs them against a `mongo:7` service.
 
 The frontend has no automated test suite. From `__frontend/`:
 

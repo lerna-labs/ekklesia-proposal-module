@@ -136,6 +136,7 @@
     if (mode === "login") {
       dispatch("login", {
         address: connectedWallet.address,
+        walletName: connectedWallet.walletName,
         expiresIn: submitResponse.expiresIn,
         maxAge: submitResponse.maxAge,
       });

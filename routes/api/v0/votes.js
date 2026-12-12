@@ -9,9 +9,15 @@ import { Vote } from "../../../schema/Vote.js";
 import mongoose from "mongoose";
 import { rejectDuplicateParams, parsePagination } from "../../../helper/middleWare.js";
 import { escapeRegex } from "../../../helper/escapeRegex.js";
+import depositRouter from "../../../deposit/routes.js";
+import { getDepositSettings } from "../../../deposit/settings.js";
+import { withDepositFields } from "../../../deposit/voteDeposit.js";
 
 /** Max length for vote title search (DoS guard before $regex). */
 const MAX_SEARCH_LENGTH = 100;
+
+// Deposit state, intents and their administration for one vote (deposit/routes.js).
+router.use("/:voteId/deposit", depositRouter);
 
 /**
  * @route GET /api/v0/votes/:voteId
@@ -46,7 +52,9 @@ router.get("/:voteId", async (req, res, next) => {
       vote.filterOptions ?? Vote.schema.path("filterOptions").options.default?.() ?? [];
     const searchOptions =
       vote.searchOptions ?? Vote.schema.path("searchOptions").options.default?.() ?? [];
-    return res.status(200).json({ ...vote, filterOptions, searchOptions });
+    return res
+      .status(200)
+      .json({ ...withDepositFields(vote, getDepositSettings()), filterOptions, searchOptions });
   } catch (error) {
     console.error("Error fetching vote by ID:", error);
     return res.status(500).json({
@@ -137,8 +145,9 @@ router.get("/", rejectDuplicateParams("search", "slug"), parsePagination, async 
 
     const defaultFilterOptions = Vote.schema.path("filterOptions").options.default?.() ?? [];
     const defaultSearchOptions = Vote.schema.path("searchOptions").options.default?.() ?? [];
+    const depositSettings = getDepositSettings();
     const votesWithOptions = votes.map((v) => ({
-      ...v,
+      ...withDepositFields(v, depositSettings),
       filterOptions: v.filterOptions ?? defaultFilterOptions,
       searchOptions: v.searchOptions ?? defaultSearchOptions,
     }));
@@ -198,7 +207,9 @@ router.get("/:slug", async (req, res) => {
       vote.filterOptions ?? Vote.schema.path("filterOptions").options.default?.() ?? [];
     const searchOptions =
       vote.searchOptions ?? Vote.schema.path("searchOptions").options.default?.() ?? [];
-    return res.status(200).json({ ...vote, filterOptions, searchOptions });
+    return res
+      .status(200)
+      .json({ ...withDepositFields(vote, getDepositSettings()), filterOptions, searchOptions });
   } catch (error) {
     console.error("Error fetching vote by slug:", error);
     return res.status(500).json({

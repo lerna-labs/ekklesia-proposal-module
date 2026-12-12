@@ -111,7 +111,7 @@ assert.equal(mapTreasuryProviderError({ error: "Transaction not found" }), null)
 // Client message must be the fixed retry copy, never provider detail.
 assert.equal(
   TREASURY_VERIFY_UNAVAILABLE_MESSAGE,
-  "Unable to verify treasury donation right now. Please retry shortly.",
+  "Unable to verify the transaction right now. Please retry shortly.",
 );
 assert.ok(!TREASURY_VERIFY_UNAVAILABLE_MESSAGE.toLowerCase().includes("koios"));
 assert.ok(!TREASURY_VERIFY_UNAVAILABLE_MESSAGE.toLowerCase().includes("blockfrost"));
