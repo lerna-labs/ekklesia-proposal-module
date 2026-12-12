@@ -13,7 +13,7 @@ const __dirname = path.dirname(__filename);
 const proposalsPath = path.resolve(__dirname, "../../routes/api/v0/proposals.js");
 const source = await fs.readFile(proposalsPath, "utf8");
 
-const routeStart = source.indexOf("@route PUT /api/v0/proposals/:proposalId");
+const routeStart = source.search(/@route PUT \/api\/v0\/proposals\/:proposalId$/m);
 const routeEnd = source.indexOf("proposal.status = status;", routeStart);
 const route = routeStart === -1 || routeEnd === -1 ? "" : source.slice(routeStart, routeEnd);
 
