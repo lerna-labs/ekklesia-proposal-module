@@ -433,7 +433,8 @@ paths:
         to accept before a wallet deposit, the co-signing key hash, the
         proposer's live or last deposit intent for the cycle, and the
         proposer's confirmed deposits for the cycle whose hash no proposal past
-        draft carries. It takes no proposal id.
+        draft carries, each with the ids of the proposer's own drafts that
+        carry its hash. It takes no proposal id.
 
 
         The proposer's intents for the cycle are settled from chain data
@@ -3209,7 +3210,7 @@ components:
             proposal carrying its hash goes live.
           items:
             type: object
-            required: [txHash]
+            required: [txHash, draftProposalIds]
             properties:
               txHash:
                 type: string
@@ -3220,6 +3221,16 @@ components:
                 format: date-time
               confirmations:
                 type: integer
+              draftProposalIds:
+                type: array
+                description: >
+                  The ids, sorted, of the session proposer's own draft
+                  proposals on the cycle whose
+                  `metaData.treasuryDonationTxHash` is this entry's `txHash`.
+                  Empty when no draft carries it. Another proposer's drafts
+                  are never listed.
+                items:
+                  type: string
         settlement:
           type: string
           enum: [settled, unknown]

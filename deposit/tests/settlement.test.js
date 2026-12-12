@@ -506,6 +506,60 @@ describe("state route settlement", { skip: SKIP_DB }, () => {
     assert.deepEqual(res.body.confirmedDeposits, [], "a withdrawn proposal keeps its hash");
   });
 
+  test("each confirmed deposit lists the proposer's own drafts that carry its hash", async () => {
+    const vote = await createVote();
+    const otherVote = await createVote();
+    const wallet = newWallet();
+    const other = newWallet();
+    const cookie = await sessionCookie(wallet.stakeAddress);
+    const first = await signedIntent(vote, wallet, "confirmed");
+    const second = await signedIntent(vote, wallet, "confirmed");
+    const draftFor = async (owner, hash, voteId = vote._id, status = "draft") =>
+      String(
+        (
+          await Proposal.collection.insertOne({
+            proposerId: owner.stakeAddress,
+            voteId,
+            title: "p",
+            status,
+            metaData: { treasuryDonationTxHash: hash },
+          })
+        ).insertedId,
+      );
+    const entries = async () => {
+      const res = await app.request("GET", `/api/v0/votes/${vote._id}/deposit`, { cookie });
+      assert.equal(res.status, 200, res.text);
+      return Object.fromEntries(res.body.confirmedDeposits.map((d) => [d.txHash, d]));
+    };
+
+    let listed = await entries();
+    assert.deepEqual(listed[first.txId].draftProposalIds, [], "no drafts");
+    assert.deepEqual(listed[second.txId].draftProposalIds, []);
+
+    const one = await draftFor(wallet, first.txId.toUpperCase());
+    listed = await entries();
+    assert.deepEqual(listed[first.txId].draftProposalIds, [one], "one draft, any hash case");
+    assert.deepEqual(listed[second.txId].draftProposalIds, []);
+
+    const two = await draftFor(wallet, first.txId);
+    listed = await entries();
+    assert.deepEqual(listed[first.txId].draftProposalIds, [one, two].sort(), "two drafts, sorted");
+
+    await draftFor(other, first.txId);
+    await draftFor(wallet, first.txId, otherVote._id);
+    listed = await entries();
+    assert.deepEqual(
+      listed[first.txId].draftProposalIds,
+      [one, two].sort(),
+      "another proposer's draft, and a draft on another vote, are not listed",
+    );
+
+    await draftFor(wallet, second.txId, vote._id, "live");
+    listed = await entries();
+    assert.equal(Object.hasOwn(listed, second.txId), false, "a published proposal excludes it");
+    assert.deepEqual(listed[first.txId].draftProposalIds, [one, two].sort());
+  });
+
   test("intents of different proposers never wait on each other", async () => {
     const vote = await createVote();
     const slow = newWallet();
