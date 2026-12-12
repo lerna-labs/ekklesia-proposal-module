@@ -656,7 +656,7 @@ paths:
       summary: Update a proposal
       description: >
         Replaces the proposal content. Only the proposer may update, and
-        archived proposals are read-only.
+        archived and withdrawn proposals are read-only.
 
 
         Updating a live proposal creates a version: the current content is
@@ -688,7 +688,7 @@ paths:
                 $ref: "#/components/schemas/Proposal"
         "400":
           description: >
-            Validation failed, the proposal is archived, a status change was
+            Validation failed, the proposal is archived or withdrawn, a status change was
             attempted on a live proposal, or the review period has ended.
           content:
             application/json:
