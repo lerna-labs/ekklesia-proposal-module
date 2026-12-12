@@ -2743,6 +2743,7 @@ components:
                 served, never stored.
             invalidBeforeTime:
               type: string
+              format: date-time
               nullable: true
               description: >
                 UTC time at which slot `invalidBefore` begins, as an ISO 8601
@@ -2753,6 +2754,7 @@ components:
               example: "2026-12-12T13:45:00Z"
             invalidHereafterTime:
               type: string
+              format: date-time
               nullable: true
               description: >
                 UTC time at which slot `invalidHereafter` begins, in the same
@@ -3144,6 +3146,7 @@ components:
           description: The slot of `submissionEndDate`.
         invalidBeforeTime:
           type: string
+          format: date-time
           nullable: true
           description: >
             UTC time at which slot `invalidBefore` begins, as an ISO 8601
@@ -3151,6 +3154,7 @@ components:
             `2026-12-12T13:45:00Z`. Null when `invalidBefore` is null.
         invalidHereafterTime:
           type: string
+          format: date-time
           nullable: true
           description: >
             UTC time at which slot `invalidHereafter` begins, in the same form
