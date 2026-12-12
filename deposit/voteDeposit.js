@@ -52,24 +52,34 @@ export function requiresDeposit(vote) {
 
 /**
  * The vote's slot window: `invalidBefore` is the slot of `submissionStartDate` and
- * `invalidHereafter` the slot of `submissionEndDate` on the instance's network.
+ * `invalidHereafter` the slot of `submissionEndDate` on the instance's network. Each slot comes
+ * with the UTC time at which it begins, as an ISO 8601 string in whole seconds. Slots are one
+ * second long, so a slot begins at the date truncated to the whole second.
  *
  * @param {object|null|undefined} vote
  * @param {{ name: string }|null} network
- * @returns {{ invalidBefore: number|null, invalidHereafter: number|null }}
+ * @returns {{ invalidBefore: number|null, invalidHereafter: number|null,
+ *   invalidBeforeTime: string|null, invalidHereafterTime: string|null }}
  */
 export function voteWindowOf(vote, network) {
-  const slot = (date) => {
-    if (!network || !date) return null;
+  const edge = (date) => {
+    if (!network || !date) return { slot: null, time: null };
     try {
-      return timeToSlot(new Date(date), network.name);
+      const at = new Date(date);
+      const slot = timeToSlot(at, network.name);
+      const whole = new Date(Math.floor(at.getTime() / 1000) * 1000);
+      return { slot, time: whole.toISOString().replace(".000Z", "Z") };
     } catch {
-      return null;
+      return { slot: null, time: null };
     }
   };
+  const start = edge(vote?.submissionStartDate);
+  const end = edge(vote?.submissionEndDate);
   return {
-    invalidBefore: slot(vote?.submissionStartDate),
-    invalidHereafter: slot(vote?.submissionEndDate),
+    invalidBefore: start.slot,
+    invalidHereafter: end.slot,
+    invalidBeforeTime: start.time,
+    invalidHereafterTime: end.time,
   };
 }
 
@@ -91,7 +101,8 @@ export function voteDepositCodeOf(vote, instanceId) {
  *
  * @param {object} vote
  * @param {{ instanceId: string|null, network: { name: string }|null }} settings
- * @returns {{ depositCode: string|null, invalidBefore: number|null, invalidHereafter: number|null }}
+ * @returns {{ depositCode: string|null, invalidBefore: number|null, invalidHereafter: number|null,
+ *   invalidBeforeTime: string|null, invalidHereafterTime: string|null }}
  */
 export function voteDepositFields(vote, settings) {
   return {

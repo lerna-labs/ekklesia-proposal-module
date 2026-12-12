@@ -129,7 +129,7 @@ numbers use the form **MAJOR.MINOR.PATCH**:
 
 | Version | Date       | Description                                                                    |
 |---------|------------|--------------------------------------------------------------------------------|
-| 0.3.0   | 2026-12-11 | Document `depositOptions.walletPathEnabled`, `lateGoLiveMinutes`, `messageLines` and `acknowledgement`. The vote API also serves `depositOptions.depositCode`, `invalidBefore`, `invalidHereafter` and `goLiveEndDate`, computed when served and not stored. |
+| 0.3.0   | 2026-12-11 | Document `depositOptions.walletPathEnabled`, `lateGoLiveMinutes`, `messageLines` and `acknowledgement`. The vote API also serves `depositOptions.depositCode`, `invalidBefore`, `invalidHereafter`, `invalidBeforeTime`, `invalidHereafterTime` and `goLiveEndDate`, computed when served and not stored. |
 | 0.2.0   | 2026-07-23 | Document `excludeScript`, `listProjectionScript`, `notificationDispatch`, results URLs/dates, `depositOptions`, `form`, filter/sort/search options. |
 | 0.1.4   | 2026-04-14 | Document `votingStartDate` / `votingEndDate`; align window notes with API (drafts, feedback, review, admin withdraw) |
 | 0.1.3   | 2026-02-20 | Update missing `validationScript` and `votingUrl` from schema                  |

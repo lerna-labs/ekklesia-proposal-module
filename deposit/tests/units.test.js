@@ -17,6 +17,7 @@ import {
   formatAda,
   formatAdaRoundedUp,
   requiresDeposit,
+  voteWindowOf,
 } from "../voteDeposit.js";
 
 test("the instance id is a UUID in its canonical lowercase form", () => {
@@ -113,4 +114,81 @@ test("a vote requires a deposit with a donation, a payment, or both", () => {
     requiresDeposit(vote({ treasuryDonation: 0, depositAddress: "", depositAmount: 5 })),
     false,
   );
+});
+
+// Each network's Shelley start as UNIX seconds and the slot it begins, from the network's genesis.
+const SHELLEY_START = {
+  mainnet: { unix: 1_596_059_091, slot: 4_492_800 },
+  preprod: { unix: 1_655_769_600, slot: 86_400 },
+  preview: { unix: 1_666_656_000, slot: 0 },
+};
+
+/** The UTC time at which a slot begins, from the network's Shelley start. */
+function slotStartTime(slot, network) {
+  const { unix, slot: first } = SHELLEY_START[network];
+  return new Date((slot - first + unix) * 1000).toISOString().replace(".000Z", "Z");
+}
+
+test("voteWindowOf serves the time each slot begins, matching the slot on every network", () => {
+  const dates = [
+    ["2026-12-12T13:45:00.000Z", "2026-12-26T13:45:00.000Z"],
+    ["2026-12-12T13:45:00.999Z", "2026-12-26T13:45:01.001Z"],
+    ["2025-01-01T00:00:00Z", "2027-06-30T23:59:59.500Z"],
+  ];
+  for (const network of Object.keys(SHELLEY_START)) {
+    for (const [start, end] of dates) {
+      const window = voteWindowOf(
+        { submissionStartDate: new Date(start), submissionEndDate: new Date(end) },
+        { name: network },
+      );
+      assert.equal(window.invalidBeforeTime, slotStartTime(window.invalidBefore, network), network);
+      assert.equal(
+        window.invalidHereafterTime,
+        slotStartTime(window.invalidHereafter, network),
+        network,
+      );
+      assert.match(window.invalidBeforeTime, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+      assert.match(window.invalidHereafterTime, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    }
+  }
+});
+
+test("voteWindowOf names the same second in the time and the slot", () => {
+  const network = { name: "mainnet" };
+  const at = (iso) =>
+    voteWindowOf({ submissionStartDate: new Date(iso), submissionEndDate: null }, network);
+  assert.deepEqual(
+    [
+      at("2026-12-11T00:00:00.000Z").invalidBefore,
+      at("2026-12-11T00:00:00.000Z").invalidBeforeTime,
+    ],
+    [205_380_909, "2026-12-11T00:00:00Z"],
+  );
+  // The last millisecond of a second is still that second's slot; the next millisecond is the next.
+  const last = at("2026-12-11T00:00:00.999Z");
+  const next = at("2026-12-11T00:00:01.000Z");
+  assert.equal(last.invalidBefore, 205_380_909);
+  assert.equal(last.invalidBeforeTime, "2026-12-11T00:00:00Z");
+  assert.equal(next.invalidBefore, 205_380_910);
+  assert.equal(next.invalidBeforeTime, "2026-12-11T00:00:01Z");
+});
+
+test("voteWindowOf gives a null time wherever the slot is null", () => {
+  const dates = { submissionStartDate: new Date("2026-12-12T13:45:00Z") };
+  const noEnd = voteWindowOf(dates, { name: "preview" });
+  assert.equal(noEnd.invalidHereafter, null);
+  assert.equal(noEnd.invalidHereafterTime, null);
+  assert.equal(noEnd.invalidBeforeTime, "2026-12-12T13:45:00Z");
+  assert.deepEqual(voteWindowOf(dates, null), {
+    invalidBefore: null,
+    invalidHereafter: null,
+    invalidBeforeTime: null,
+    invalidHereafterTime: null,
+  });
+  const beforeShelley = voteWindowOf(
+    { submissionStartDate: new Date("2020-01-01Z") },
+    { name: "mainnet" },
+  );
+  assert.equal(beforeShelley.invalidBefore, null);
+  assert.equal(beforeShelley.invalidBeforeTime, null);
 });

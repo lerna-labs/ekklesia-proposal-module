@@ -352,6 +352,14 @@ describe("prepare", { skip: SKIP_DB }, () => {
       label: "Accept 1,000",
       hash: acknowledgementHash(`1,000 / 2.5 / ${payee.address} / 0.88`, "Accept 1,000"),
     });
+    const window = windowSlots(vote);
+    assert.equal(res.body.invalidBefore, window.invalidBefore);
+    assert.equal(res.body.invalidHereafter, window.invalidHereafter);
+    // Preprod's Shelley start, 2022-06-21T00:00:00Z, begins slot 86,400; a slot lasts one second.
+    const timeOf = (slot) =>
+      new Date((slot - 86_400 + 1_655_769_600) * 1000).toISOString().replace(".000Z", "Z");
+    assert.equal(res.body.invalidBeforeTime, timeOf(window.invalidBefore));
+    assert.equal(res.body.invalidHereafterTime, timeOf(window.invalidHereafter));
     assert.deepEqual(res.body.requirement, {
       treasuryDonation: "1000000000",
       depositAddress: payee.address,
