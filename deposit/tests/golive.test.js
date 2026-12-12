@@ -362,7 +362,7 @@ describe("go-live deposit check", { skip: SKIP_DB }, () => {
       sendFailure(res, result);
       assert.equal(res.statusCode, 503);
       assert.equal(res.body.code, "NETWORK_NOT_SET");
-      assert.match(res.body.message, /not yet set up to check deposits/);
+      assert.match(res.body.message, /not yet set up to check transactions/);
     } finally {
       process.env.NETWORK_NAME = "preprod";
     }
@@ -411,7 +411,7 @@ describe("go-live deposit check", { skip: SKIP_DB }, () => {
         assert.equal(res.body.message, "Validation failed");
         assert.equal(
           hashFieldError(res.body),
-          "This vote requires a deposit. Enter the transaction hash of your deposit to submit the proposal.",
+          "This vote requires a transaction. Enter its transaction hash to submit the proposal.",
         );
       }
       const hash = addTx(vote, wallet);

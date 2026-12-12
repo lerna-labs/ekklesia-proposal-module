@@ -52,7 +52,7 @@ const DEPOSIT_MIN_CONFIRMATIONS = 10;
 
 /** Client-facing message when the instance cannot check deposits at all. */
 const DEPOSITS_UNAVAILABLE_MESSAGE =
-  "This service is not yet set up to check deposits, so the proposal cannot go live for now. Contact the service's operator.";
+  "This service is not yet set up to check transactions, so the proposal cannot go live for now. Contact the service's operator.";
 
 /** Build error tree for metaData.treasuryDonationTxHash (matches Zod treeifyError shape for frontend). */
 function treasuryTxHashErrorTree(message) {
@@ -68,7 +68,7 @@ function treasuryTxHashErrorTree(message) {
 }
 
 const TREASURY_TX_HASH_ALREADY_USED =
-  "This transaction hash is already used by another proposal. Enter the transaction hash of a different deposit.";
+  "This transaction hash is already used by another proposal. Enter the hash of a different transaction.";
 
 /** True when Mongo rejected a write for the treasury-donation unique index (#418). */
 function isTreasuryTxHashDuplicateKeyError(error) {
@@ -170,8 +170,7 @@ async function validateProposalTreasuryTxHash(txHash, proposerId, voteDoc, optio
   if (!normalizedHash) {
     return {
       ok: false,
-      error:
-        "This vote requires a deposit. Enter the transaction hash of your deposit to submit the proposal.",
+      error: "This vote requires a transaction. Enter its transaction hash to submit the proposal.",
       code: "DEPOSIT_HASH_REQUIRED",
     };
   }
@@ -181,7 +180,7 @@ async function validateProposalTreasuryTxHash(txHash, proposerId, voteDoc, optio
     return {
       ok: false,
       error:
-        "This vote's deposit settings are incomplete, so the proposal cannot go live. Contact the vote's administrators.",
+        "This vote's transaction settings are incomplete, so the proposal cannot go live. Contact the vote's administrators.",
       code: "DEPOSIT_NOT_VERIFIED",
     };
   }
@@ -241,7 +240,7 @@ async function validateProposalTreasuryTxHash(txHash, proposerId, voteDoc, optio
       ok: false,
       error:
         result?.error ??
-        "The deposit transaction could not be verified. Check the transaction hash and try again.",
+        "The transaction could not be verified. Check the transaction hash and try again.",
       code: result?.code ?? "DEPOSIT_NOT_VERIFIED",
     };
   }

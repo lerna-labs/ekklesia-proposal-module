@@ -1832,7 +1832,7 @@ included in the body.
 ```json
 {
   "status": "error",
-  "message": "Unable to verify treasury donation right now. Please retry shortly."
+  "message": "Unable to verify the transaction right now. Please retry shortly."
 }
 ```
 
@@ -2053,7 +2053,7 @@ never included in the body.
 ```json
 {
   "status": "error",
-  "message": "Unable to verify treasury donation right now. Please retry shortly."
+  "message": "Unable to verify the transaction right now. Please retry shortly."
 }
 ```
 
