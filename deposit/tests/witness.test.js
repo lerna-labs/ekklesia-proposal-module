@@ -131,7 +131,7 @@ describe("witness", { skip: SKIP_DB }, () => {
     assert.equal(res.status, 422, res.text);
     assert.equal(res.body.code, "STAKE_KEY_NOT_SIGNED");
     assert.match(res.body.message, /did not sign with your stake key/);
-    assert.match(res.body.message, /Start a new deposit/);
+    assert.match(res.body.message, /Start a new payment/);
     assert.match(res.body.message, /transaction hash option/);
     const stored = await DepositIntent.findById(p.intent.id).lean();
     assert.equal(stored.state, "voided");
@@ -184,7 +184,7 @@ describe("witness", { skip: SKIP_DB }, () => {
     const res = await witness(p, walletWitness(p.wallet, p.intent.txId));
     assert.equal(res.status, 409, res.text);
     assert.equal(res.body.code, "VALIDITY_TOO_SHORT");
-    assert.match(res.body.message, /Start a new deposit/);
+    assert.match(res.body.message, /Start a new payment/);
     const after = await DepositIntent.findById(p.intent.id).lean();
     assert.equal(after.state, "voided");
     assert.equal(after.voidReason, "validity");
