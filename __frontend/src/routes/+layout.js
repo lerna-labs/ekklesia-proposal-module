@@ -1,4 +1,5 @@
 import { loggedIn, user, sessionExpiresAt } from "#stores/sessionManager.js";
+import { clearSignInWallet } from "#lib/WalletSigner/signInWallet.js";
 const VITE_SERVER_STATUS = import.meta.env.VITE_SERVER_STATUS;
 const API_URL = import.meta.env.VITE_API_URL;
 import { error } from "@sveltejs/kit";
@@ -32,6 +33,7 @@ export async function load({ fetch }) {
         sessionExpiresAt.set(Number.isFinite(expiresAt) ? expiresAt : null);
       }
     } else {
+      clearSignInWallet();
       loggedIn.set(false);
       sessionExpiresAt.set(null);
     }
