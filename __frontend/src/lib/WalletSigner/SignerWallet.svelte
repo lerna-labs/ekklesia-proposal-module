@@ -136,8 +136,7 @@
     if (mode === "login") {
       dispatch("login", {
         address: connectedWallet.address,
-        // pool sign-in has no wallet key to remember
-        walletName: signType === "pool" ? undefined : connectedWallet.walletName,
+        walletName: connectedWallet.walletName,
         expiresIn: submitResponse.expiresIn,
         maxAge: submitResponse.maxAge,
       });
