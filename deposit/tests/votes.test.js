@@ -7,6 +7,12 @@ import mongoose from "mongoose";
 import { SKIP_DB, connectTestDb, createVote, dropTestDb, startApp } from "./harness.js";
 import { Vote } from "../../schema/Vote.js";
 
+// Preprod's Shelley start (2022-06-21T00:00:00Z) begins slot 86,400, and a slot lasts one second.
+const slotStartTime = (slot) =>
+  new Date((slot - 86_400 + 1_655_769_600) * 1000).toISOString().replace(".000Z", "Z");
+const wholeSecond = (date) =>
+  new Date(Math.floor(new Date(date).getTime() / 1000) * 1000).toISOString().replace(".000Z", "Z");
+
 describe("vote deposit fields", { skip: SKIP_DB }, () => {
   let app;
   let vote;
@@ -39,6 +45,8 @@ describe("vote deposit fields", { skip: SKIP_DB }, () => {
       depositCode: depositCode(process.env.INSTANCE_ID, String(vote._id)),
       invalidBefore: timeToSlot(new Date(vote.submissionStartDate), "preprod"),
       invalidHereafter: timeToSlot(new Date(vote.submissionEndDate), "preprod"),
+      invalidBeforeTime: wholeSecond(vote.submissionStartDate),
+      invalidHereafterTime: wholeSecond(vote.submissionEndDate),
       goLiveEndDate: new Date(
         new Date(vote.submissionEndDate).getTime() + 30 * 60_000,
       ).toISOString(),
@@ -50,6 +58,10 @@ describe("vote deposit fields", { skip: SKIP_DB }, () => {
       assert.equal(served.depositCode, expected.depositCode, name);
       assert.equal(served.invalidBefore, expected.invalidBefore, name);
       assert.equal(served.invalidHereafter, expected.invalidHereafter, name);
+      assert.equal(served.invalidBeforeTime, expected.invalidBeforeTime, name);
+      assert.equal(served.invalidHereafterTime, expected.invalidHereafterTime, name);
+      assert.equal(slotStartTime(served.invalidBefore), served.invalidBeforeTime, name);
+      assert.equal(slotStartTime(served.invalidHereafter), served.invalidHereafterTime, name);
       assert.equal(served.goLiveEndDate, expected.goLiveEndDate, name);
       assert.equal(served.treasuryDonation, 1_000_000_000, name);
     }
@@ -96,6 +108,8 @@ describe("vote deposit fields", { skip: SKIP_DB }, () => {
         assert.equal(served.depositCode, null, name);
         assert.equal(typeof served.invalidBefore, "number", name);
         assert.equal(typeof served.invalidHereafter, "number", name);
+        assert.equal(typeof served.invalidBeforeTime, "string", name);
+        assert.equal(typeof served.invalidHereafterTime, "string", name);
       }
     }
   });
@@ -112,7 +126,14 @@ describe("vote deposit fields", { skip: SKIP_DB }, () => {
   test("nothing about the computed fields is stored", async () => {
     for (const [, path] of routes()) await app.request("GET", path);
     const raw = await Vote.collection.findOne({ _id: vote._id });
-    for (const field of ["depositCode", "invalidBefore", "invalidHereafter", "goLiveEndDate"]) {
+    for (const field of [
+      "depositCode",
+      "invalidBefore",
+      "invalidHereafter",
+      "invalidBeforeTime",
+      "invalidHereafterTime",
+      "goLiveEndDate",
+    ]) {
       assert.equal(Object.hasOwn(raw.depositOptions, field), false, field);
     }
   });

@@ -2741,6 +2741,25 @@ components:
                 last slot of the deposit window: a deposit transaction counts
                 when the slot of its block is at or below this. Computed when
                 served, never stored.
+            invalidBeforeTime:
+              type: string
+              nullable: true
+              description: >
+                UTC time at which slot `invalidBefore` begins, as an ISO 8601
+                string in whole seconds with a `Z` suffix. Slots are one
+                second long, so this is `submissionStartDate` truncated to the
+                whole second. Null when `invalidBefore` is null. Computed when
+                served, never stored.
+              example: "2026-12-12T13:45:00Z"
+            invalidHereafterTime:
+              type: string
+              nullable: true
+              description: >
+                UTC time at which slot `invalidHereafter` begins, in the same
+                form as `invalidBeforeTime`. The window ends with this whole
+                second. Null when `invalidHereafter` is null. Computed when
+                served, never stored.
+              example: "2026-12-26T13:45:00Z"
             goLiveEndDate:
               type: string
               format: date-time
@@ -3076,6 +3095,8 @@ components:
         - depositCode
         - invalidBefore
         - invalidHereafter
+        - invalidBeforeTime
+        - invalidHereafterTime
         - acknowledgement
         - cosignerKeyHash
         - walletPath
@@ -3121,6 +3142,19 @@ components:
           type: integer
           nullable: true
           description: The slot of `submissionEndDate`.
+        invalidBeforeTime:
+          type: string
+          nullable: true
+          description: >
+            UTC time at which slot `invalidBefore` begins, as an ISO 8601
+            string in whole seconds with a `Z` suffix, for example
+            `2026-12-12T13:45:00Z`. Null when `invalidBefore` is null.
+        invalidHereafterTime:
+          type: string
+          nullable: true
+          description: >
+            UTC time at which slot `invalidHereafter` begins, in the same form
+            as `invalidBeforeTime`. Null when `invalidHereafter` is null.
         acknowledgement:
           type: object
           allOf:

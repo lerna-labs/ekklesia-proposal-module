@@ -63,15 +63,17 @@ payment of at least `depositAmount` lovelace to `depositAddress`, or both. A
 proposal on such a cycle goes live only with the hash of a transaction that
 makes the whole deposit.
 
-Every response that returns a cycle adds four fields to its `depositOptions`.
+Every response that returns a cycle adds six fields to its `depositOptions`.
 They are computed when the cycle is served and are never stored.
 
-| Field              | Value                                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `depositCode`      | The cycle's deposit code, or `null` when the instance has no instance id.                                         |
-| `invalidBefore`    | The slot of `submissionStartDate` on the instance's network.                                                      |
-| `invalidHereafter` | The slot of `submissionEndDate` on the instance's network.                                                        |
-| `goLiveEndDate`    | The end of late go-live (see below) as an ISO 8601 UTC time, or `null` when the cycle has no `submissionEndDate`. |
+| Field                  | Value                                                                                                                                                                                   |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `depositCode`          | The cycle's deposit code, or `null` when the instance has no instance id.                                                                                                               |
+| `invalidBefore`        | The slot of `submissionStartDate` on the instance's network.                                                                                                                            |
+| `invalidHereafter`     | The slot of `submissionEndDate` on the instance's network.                                                                                                                              |
+| `invalidBeforeTime`    | The UTC time at which slot `invalidBefore` begins, as an ISO 8601 UTC string in whole seconds with a `Z` suffix, for example `2026-12-12T13:45:00Z`, or `null` when the slot is `null`. |
+| `invalidHereafterTime` | The UTC time at which slot `invalidHereafter` begins, in the same form, or `null` when the slot is `null`.                                                                              |
+| `goLiveEndDate`        | The end of late go-live (see below) as an ISO 8601 UTC time, or `null` when the cycle has no `submissionEndDate`.                                                                       |
 
 The deposit code is the lowercase hex of
 `blake2b-256(utf8(instanceId) || utf8(voteId))`, where `instanceId` is the
