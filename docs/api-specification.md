@@ -1922,6 +1922,8 @@ Returned when:
   applicable).
 - The proposal's current status is `"live"` and the request attempts to change
   `status` to any other value (once live, status is immutable).
+- The proposal's current status is `"withdrawnByProposer"` or `"withdrawnByAdmin"`
+  (withdrawn proposals are read-only, whatever `status` the body carries).
 - Updating to `status: "live"` outside the vote's submission window (after
   `submissionEndDate` or before `submissionStartDate`).
 - Updating to `status: "live"` without required legal declarations.

@@ -651,14 +651,14 @@ router.delete(
 /**
  * @route PUT /api/v0/proposals/:proposalId
  * @description Update a proposal (same body as POST). Only the proposer can update.
- * Archived proposals are read-only and cannot be updated (400). When the proposal is currently live:
+ * Archived and withdrawn proposals are read-only and cannot be updated (400). When the proposal is currently live:
  * status is immutable (400 if body tries to change it); updates are locked after the vote's
  * reviewEndDate (400); the current version is archived (new doc with status "archived") and
  * a reference is appended to versions via an optimistic version CAS (`findOneAndUpdate`) before
  * applying the update (409 on concurrent conflict).
  * @access Private (proposer only)
  * @returns {Object} 200 - Updated proposal (with versions array when previous version was archived)
- * @returns {Object} 400 - Invalid proposalId; validation error; archived (read-only); status change when live; or locked after reviewEndDate
+ * @returns {Object} 400 - Invalid proposalId; validation error; archived or withdrawn (read-only); status change when live; or locked after reviewEndDate
  * @returns {Object} 403 - Not the proposer, or sign-in type not in PROPOSAL_SIGNER_TYPES
  * @returns {Object} 404 - Proposal not found
  * @returns {Object} 409 - Live proposal was modified concurrently (optimistic lock conflict); retry
@@ -770,6 +770,14 @@ router.put(
         return res.status(400).json({
           status: "error",
           message: "Archived proposals cannot be updated.",
+        });
+      }
+
+      // Withdrawn proposals are read-only
+      if (proposal.status === "withdrawnByProposer" || proposal.status === "withdrawnByAdmin") {
+        return res.status(400).json({
+          status: "error",
+          message: "Withdrawn proposals cannot be updated.",
         });
       }
 
