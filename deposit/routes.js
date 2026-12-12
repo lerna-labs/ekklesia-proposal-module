@@ -304,7 +304,10 @@ async function resolveLiveIntent(proposerId, vote, ack, tip, chain) {
   throw new DepositRefusal("LIVE_INTENT_EXISTS", { intent: publicIntent(still) });
 }
 
-/** The proposer's confirmed deposits for a vote whose hash no proposal past draft carries. */
+/**
+ * The proposer's confirmed deposits for a vote whose hash no proposal past draft carries. Each
+ * entry lists `draftProposalIds`, the proposer's own drafts on the vote that carry its hash.
+ */
 async function unusedConfirmedDeposits(proposerId, voteId) {
   const confirmed = (
     await DepositIntent.find({ proposerId, voteId, state: "confirmed" })
@@ -313,17 +316,27 @@ async function unusedConfirmedDeposits(proposerId, voteId) {
       .lean()
   ).filter((c) => HASH_HEX.test(c.txId));
   if (confirmed.length === 0) return [];
-  const used = await Proposal.find({
-    "metaData.treasuryDonationTxHash": {
-      $in: confirmed.map((c) => new RegExp(`^${c.txId}$`, "i")),
-    },
-    status: { $ne: "draft" },
-  })
-    .select("metaData.treasuryDonationTxHash")
-    .lean();
-  const usedHashes = new Set(
-    used.map((p) => String(p.metaData?.treasuryDonationTxHash ?? "").toLowerCase()),
-  );
+  const hashes = { $in: confirmed.map((c) => new RegExp(`^${c.txId}$`, "i")) };
+  const [used, drafts] = await Promise.all([
+    Proposal.find({ "metaData.treasuryDonationTxHash": hashes, status: { $ne: "draft" } })
+      .select("metaData.treasuryDonationTxHash")
+      .lean(),
+    Proposal.find({
+      proposerId,
+      voteId,
+      status: "draft",
+      "metaData.treasuryDonationTxHash": hashes,
+    })
+      .select("metaData.treasuryDonationTxHash")
+      .lean(),
+  ]);
+  const hashOf = (p) => String(p.metaData?.treasuryDonationTxHash ?? "").toLowerCase();
+  const usedHashes = new Set(used.map(hashOf));
+  const draftIds = new Map();
+  for (const draft of drafts) {
+    const hash = hashOf(draft);
+    draftIds.set(hash, [...(draftIds.get(hash) ?? []), String(draft._id)]);
+  }
   return confirmed
     .filter((c) => !usedHashes.has(c.txId))
     .map((c) => ({
@@ -331,6 +344,7 @@ async function unusedConfirmedDeposits(proposerId, voteId) {
       intentId: String(c._id),
       confirmedAt: c.confirmedAt,
       confirmations: c.confirmations,
+      draftProposalIds: (draftIds.get(c.txId) ?? []).sort(),
     }));
 }
 
