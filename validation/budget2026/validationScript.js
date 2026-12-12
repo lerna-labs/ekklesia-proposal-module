@@ -559,7 +559,7 @@ const formSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["metaData", "treasuryDonationTxHash"],
-        message: "Treasury donation verification hash is required to submit",
+        message: "A transaction hash is required to submit",
       });
     }
     if (md.treasuryDonationConfirmed !== true) {

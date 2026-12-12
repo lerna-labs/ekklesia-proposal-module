@@ -10,7 +10,7 @@ import {
 
 /** Client-facing message when verification cannot be performed (never provider text). */
 export const TREASURY_VERIFY_UNAVAILABLE_MESSAGE =
-  "Unable to verify treasury donation right now. Please retry shortly.";
+  "Unable to verify the transaction right now. Please retry shortly.";
 
 /**
  * @param {unknown} err

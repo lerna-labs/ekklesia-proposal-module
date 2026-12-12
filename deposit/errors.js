@@ -22,36 +22,36 @@ export const DEPOSIT_ERRORS = Object.freeze({
   INTENT_NOT_FOUND: {
     status: 404,
     message:
-      "None of your payments for this vote matches this request. Reload the page to see your current payment.",
+      "None of your transactions for this vote matches this request. Reload the page to see your current transaction.",
   },
   NOT_VOTE_ADMIN: {
     status: 403,
-    message: "Only this vote's administrators can see the list of its payments.",
+    message: "Only this vote's administrators can see the list of its transactions.",
   },
   SESSION_TYPE_UNSUPPORTED: {
     status: 403,
     message:
-      "Paying from your wallet needs a sign-in with your wallet's stake key, and you are signed in another way. Use the transaction hash option instead.",
+      "Building a transaction from your wallet needs a sign-in with your wallet's stake key, and you are signed in another way. Use the transaction hash option instead.",
   },
   DEPOSIT_UNAVAILABLE: {
     status: 409,
     message:
-      "Paying from a wallet is not available for this vote. If the vote requires a treasury donation or payment, use the transaction hash option instead.",
+      "Building a transaction from a wallet is not available for this vote. If the vote requires a transaction, use the transaction hash option instead.",
   },
   INSTANCE_ID_NOT_SET: {
     status: 503,
     message:
-      "This service is not yet set up to check payments, so no payment can be made or checked here for now. Contact the service's operator.",
+      "This service is not yet set up to check transactions, so no transaction can be made or checked here for now. Contact the service's operator.",
   },
   NETWORK_NOT_SET: {
     status: 503,
     message:
-      "This service is not yet set up to check payments, so no payment can be made or checked here for now. Contact the service's operator.",
+      "This service is not yet set up to check transactions, so no transaction can be made or checked here for now. Contact the service's operator.",
   },
   OUTSIDE_WINDOW: {
     status: 409,
     message:
-      "A payment from a wallet can be started only while this vote's submission window is open, and not in the last five minutes before it closes.",
+      "A transaction from a wallet can be started only while this vote's submission window is open, and not in the last five minutes before it closes.",
   },
   ACKNOWLEDGEMENT_OUTDATED: {
     status: 409,
@@ -61,31 +61,31 @@ export const DEPOSIT_ERRORS = Object.freeze({
   LIVE_INTENT_EXISTS: {
     status: 409,
     message:
-      "You already have a payment in progress for this vote. Wait until it is confirmed or has expired before starting another.",
+      "You already have a transaction in progress for this vote. Wait until it is confirmed or has expired before starting another.",
   },
   INTENT_NOT_PREPARED: {
     status: 409,
     message:
-      "This payment is no longer waiting for your wallet's signature. Reload the page to see its current state.",
+      "This transaction is no longer waiting for your wallet's signature. Reload the page to see its current state.",
   },
   INTENT_BUSY: {
     status: 409,
     message:
-      "This payment is already being signed and sent, possibly from another tab or window. Reload the page in a moment to see its state.",
+      "This transaction is already being signed and sent, possibly from another tab or window. Reload the page in a moment to see its state.",
   },
   NO_ELIGIBLE_INPUTS: {
     status: 422,
     message:
-      "Your wallet offered no funds held under the stake key you signed in with that can make this payment. Sign in with the wallet that holds the funds, or use the transaction hash option.",
+      "Your wallet offered no funds held under the stake key you signed in with that can cover this transaction. Sign in with the wallet that holds the funds, or use the transaction hash option.",
   },
   INSUFFICIENT_FUNDS: {
     status: 422,
     message:
-      "Your wallet does not hold enough ada under the stake key you signed in with to make this payment and cover its fee. Add ada to the wallet and try again, or use the transaction hash option.",
+      "Your wallet does not hold enough ada under the stake key you signed in with to build this transaction and cover its fee. Add ada to the wallet and try again, or use the transaction hash option.",
   },
   TOO_MANY_INPUTS: {
     status: 422,
-    message: `The ada in your wallet is split into too many small amounts: making this payment would take more than ${DEPOSIT_MAX_INPUTS} of them. Gather enough ada for the payment into one amount by sending it to yourself within your wallet, then try again, or use the transaction hash option.`,
+    message: `The ada in your wallet is split into too many small amounts: building this transaction would take more than ${DEPOSIT_MAX_INPUTS} of them. Gather enough ada for the transaction into one amount by sending it to yourself within your wallet, then try again, or use the transaction hash option.`,
   },
   TOO_MANY_TOKENS: {
     status: 422,
@@ -95,12 +95,12 @@ export const DEPOSIT_ERRORS = Object.freeze({
   TX_TOO_LARGE: {
     status: 422,
     message:
-      "A payment transaction built from the funds your wallet offered would be larger than the Cardano network accepts. Use the transaction hash option instead.",
+      "A transaction built from the funds your wallet offered would be larger than the Cardano network accepts. Use the transaction hash option instead.",
   },
   VALIDITY_TOO_SHORT: {
     status: 409,
     message:
-      "The time to sign this payment ran out, so it has been cancelled and nothing was sent. Start a new payment.",
+      "The time to sign this transaction ran out, so it has been cancelled and nothing was sent. Start a new transaction.",
   },
   WITNESS_UNDECODABLE: {
     status: 400,
@@ -110,12 +110,12 @@ export const DEPOSIT_ERRORS = Object.freeze({
   STAKE_KEY_NOT_SIGNED: {
     status: 422,
     message:
-      "Your wallet did not sign with your stake key, which this payment requires. This payment has been cancelled and nothing was sent. Start a new payment to try again, or use the transaction hash option.",
+      "Your wallet did not sign with your stake key, which this transaction requires. This transaction has been cancelled and nothing was sent. Start a new transaction to try again, or use the transaction hash option.",
   },
   WITNESS_MISSING: {
     status: 422,
     message:
-      "Your wallet did not sign for all of the funds this payment uses, so nothing was sent. Sign again, or use the transaction hash option.",
+      "Your wallet did not sign for all of the funds this transaction uses, so nothing was sent. Sign again, or use the transaction hash option.",
   },
   PROVIDER_UNAVAILABLE: {
     status: 503,
@@ -124,7 +124,7 @@ export const DEPOSIT_ERRORS = Object.freeze({
   INTERNAL: {
     status: 500,
     message:
-      "Something went wrong on the service's side. Reload the page to see where your payment stands before trying again.",
+      "Something went wrong on the service's side. Reload the page to see where your transaction stands before trying again.",
   },
 });
 
